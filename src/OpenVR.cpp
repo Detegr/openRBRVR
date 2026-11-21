@@ -243,11 +243,12 @@ bool OpenVR::update_vr_poses()
 {
     // WaitGetPoses might access the Vulkan queue so we need to lock it
     g::d3d_vr->LockSubmissionQueue();
-    if (auto e = compositor->WaitGetPoses(poses, vr::k_unMaxTrackedDeviceCount, nullptr, 0); e != vr::VRCompositorError_None) {
+    const auto wait_result = compositor->WaitGetPoses(poses, vr::k_unMaxTrackedDeviceCount, nullptr, 0);
+    g::d3d_vr->UnlockSubmissionQueue();
+    if (wait_result != vr::VRCompositorError_None) {
         dbg("Could not get VR poses");
         return false;
     }
-    g::d3d_vr->UnlockSubmissionQueue();
 
     auto pose = &poses[vr::k_unTrackedDeviceIndex_Hmd];
     if (pose->bPoseIsValid) {
