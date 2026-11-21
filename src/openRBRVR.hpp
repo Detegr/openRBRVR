@@ -6,11 +6,12 @@
 
 class openRBRVR : public IPlugin {
     IRBRGame* game;
+    void shutdown();
 
 public:
     openRBRVR(IRBRGame* g);
     ~openRBRVR(void);
-    virtual void _placeholder(unsigned int flags) override { }
+    void msvc_destructor(unsigned int) override { shutdown(); }
     virtual const char* GetName(void) { return "openRBRVR"; }
     virtual void DrawFrontEndPage(void);
     virtual void DrawResultsUI(void) { };

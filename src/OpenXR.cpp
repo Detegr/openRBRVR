@@ -485,11 +485,11 @@ static void init_d3d11_shared_texture(size_t width, size_t height, int64_t fmt, 
         throw std::runtime_error(std::format("Failed to query interface IDXGIResource1: {}", ret));
     }
 
-    if (auto ret = dxgi_res->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, handle); ret != D3D_OK) {
+    const auto ret = dxgi_res->CreateSharedHandle(nullptr, DXGI_SHARED_RESOURCE_READ | DXGI_SHARED_RESOURCE_WRITE, nullptr, handle);
+    dxgi_res->Release();
+    if (ret != D3D_OK) {
         throw std::runtime_error(std::format("Failed to create shared handle: {}", ret));
     }
-
-    dxgi_res->Release();
 }
 
 void OpenXR::init(IDirect3DDevice9* dev, IDirect3DExtensions9** vrdev, uint32_t companion_window_width, uint32_t companion_window_height, std::optional<XrPosef> old_view_pose)
@@ -622,7 +622,11 @@ void OpenXR::init(IDirect3DDevice9* dev, IDirect3DExtensions9** vrdev, uint32_t 
     if (auto ret = cross_api_fence.fence->CreateSharedHandle(nullptr, GENERIC_ALL, nullptr, &cross_api_fence.shared_handle); ret != D3D_OK) {
         throw std::runtime_error(std::format("Failed to create shared handle: {}", ret));
     }
-    g::d3d_vr->ImportFence(cross_api_fence.shared_handle, cross_api_fence.value);
+    if (g::d3d_vr->ImportFence(cross_api_fence.shared_handle, cross_api_fence.value) != D3D_OK) {
+        CloseHandle(cross_api_fence.shared_handle);
+        cross_api_fence.shared_handle = nullptr;
+        throw std::runtime_error("Failed to import shared fence");
+    }
 
     const auto context_resolution = [&](const RenderContextConfig& gfx, size_t view) {
         return std::make_tuple(
@@ -691,8 +695,9 @@ void OpenXR::init(IDirect3DDevice9* dev, IDirect3DExtensions9** vrdev, uint32_t 
         menu_composition_layer ? &overlay_handles[shared_render_target_index(Overlay)] : nullptr);
 
     for (const auto& gfx : g::cfg.gfx) {
-        OpenXRRenderContext* xr_ctx = new OpenXRRenderContext(view_count);
-        RenderContext ctx = {
+        auto& ctx = render_contexts[gfx.first];
+        auto* xr_ctx = new OpenXRRenderContext(view_count);
+        ctx = {
             .dx_shared_handle = { 0 },
             .msaa = gfx.second.msaa.value_or(g::cfg.gfx["default"].msaa.value()),
             .quad_view_rendering = gfx.second.quad_view_rendering,
@@ -725,8 +730,6 @@ void OpenXR::init(IDirect3DDevice9* dev, IDirect3DExtensions9** vrdev, uint32_t 
                 }
             };
         }
-
-        render_contexts[gfx.first] = ctx;
     }
 
     set_render_context("default");
@@ -1181,21 +1184,22 @@ void OpenXR::synchronize_graphics_apis(bool wait_for_cpu)
 
     g::d3d_vr->Flush();
     g::d3d_vr->LockSubmissionQueue();
-    g::d3d_vr->SignalFence(cross_api_fence.value);
+    const auto signal_result = g::d3d_vr->SignalFence(cross_api_fence.value);
     g::d3d_vr->UnlockSubmissionQueue();
 
+    if (signal_result != D3D_OK) [[unlikely]] {
+        dbg(std::format("Failed to signal shared semaphore: {}", signal_result));
+        return;
+    }
+    if (auto ret = g::d3d11_ctx->Wait(cross_api_fence.fence, cross_api_fence.value); ret != D3D_OK) {
+        dbg(std::format("Failed to wait shared semaphore: {}", ret));
+    }
     if (wait_for_cpu) [[unlikely]] {
-        HANDLE evt = CreateEventEx(nullptr, "Flush event", 0, EVENT_ALL_ACCESS);
-        if (evt != INVALID_HANDLE_VALUE) {
-            cross_api_fence.fence->SetEventOnCompletion(cross_api_fence.value, evt);
-            if (auto ret = g::d3d11_ctx->Wait(cross_api_fence.fence, cross_api_fence.value); ret != D3D_OK) {
-                dbg(std::format("Failed to wait shared semaphore: {}", ret));
+        if (HANDLE evt = CreateEventEx(nullptr, nullptr, 0, EVENT_ALL_ACCESS)) {
+            if (cross_api_fence.fence->SetEventOnCompletion(cross_api_fence.value, evt) == D3D_OK) {
+                WaitForSingleObject(evt, INFINITE);
             }
-            WaitForSingleObject(evt, INFINITE);
-        }
-    } else {
-        if (auto ret = g::d3d11_ctx->Wait(cross_api_fence.fence, cross_api_fence.value); ret != D3D_OK) {
-            dbg(std::format("Failed to wait shared semaphore: {}", ret));
+            CloseHandle(evt);
         }
     }
 }
@@ -1741,9 +1745,6 @@ void OpenXR::recenter_view()
         .next = nullptr,
     };
     if (auto res = xrLocateSpace(view_space, space, frame_state.predictedDisplayTime, &space_location); res != XR_SUCCESS) {
-        if (auto res = xrDestroySpace(view_space); res != XR_SUCCESS) {
-            dbg(std::format("Failed to destroy old viewSpace: {}", XrResultToString(instance, res)));
-        }
         dbg(std::format("Failed to recenter VR view: {}", XrResultToString(instance, res)));
         return;
     }
@@ -1814,24 +1815,38 @@ void OpenXR::recenter_view()
 void OpenXR::shutdown_vr()
 {
     stop_watchdog();
+
+    if (!instance) return;
+
     hand_tracking.shutdown();
     hand_mesh.clear();
+
     if (glove_texture) {
         glove_texture->Release();
         glove_texture = nullptr;
     }
-    synchronize_graphics_apis(true);
-    g::d3d_vr->WaitDeviceIdle(true);
-    cross_api_fence.fence->Release();
 
-    if (g::cfg.openxr_motion_compensation) {
-        // TODO: More cleanup?
-        if (input_state.action_set != XR_NULL_HANDLE) {
-            xrDestroyActionSet(input_state.action_set);
-        }
+    if (cross_api_fence.shared_handle) {
+        synchronize_graphics_apis(true);
+        g::d3d_vr->WaitDeviceIdle(true);
+        CloseHandle(cross_api_fence.shared_handle);
     }
-    xrDestroySpace(space);
-    xrDestroySpace(view_space);
+
+    if (cross_api_fence.fence) {
+        cross_api_fence.fence->Release();
+    }
+
+    if (input_state.action_set) {
+        xrDestroyActionSet(input_state.action_set);
+    }
+
+    if (space) {
+        xrDestroySpace(space);
+    }
+
+    if (view_space) {
+        xrDestroySpace(view_space);
+    }
 
     for (const auto& v : render_contexts) {
         const auto& ctx = v.second;
@@ -1851,9 +1866,13 @@ void OpenXR::shutdown_vr()
             }
         }
 
-        auto xr_ctx = reinterpret_cast<OpenXRRenderContext*>(ctx.ext);
-        for (auto tex : xr_ctx->shared_textures) {
-            tex->Release();
+        if (auto* xr_ctx = static_cast<OpenXRRenderContext*>(ctx.ext)) {
+            for (auto* tex : xr_ctx->shared_textures) {
+                if (tex) {
+                    tex->Release();
+                }
+            }
+            delete xr_ctx;
         }
     }
 
@@ -1872,11 +1891,17 @@ void OpenXR::shutdown_vr()
     }
 
     for (auto swapchain : swapchains) {
-        xrDestroySwapchain(swapchain);
+        if (swapchain) {
+            xrDestroySwapchain(swapchain);
+        }
     }
 
-    xrDestroySession(session);
+    if (session) {
+        xrDestroySession(session);
+    }
+
     xrDestroyInstance(instance);
+    instance = XR_NULL_HANDLE;
 
     gpu_timer.release();
 }

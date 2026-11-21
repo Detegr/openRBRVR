@@ -50,8 +50,8 @@ private:
     XrSession session;
     XrInstance instance;
     XrSystemId system_id;
-    XrSpace space;
-    XrSpace view_space;
+    XrSpace space = XR_NULL_HANDLE;
+    XrSpace view_space = XR_NULL_HANDLE;
     XrFrameState frame_state;
     int64_t swapchain_format;
     std::vector<XrSwapchain> swapchains;
@@ -106,7 +106,7 @@ private:
         uint64_t value;
         ID3D11Fence* fence;
         HANDLE shared_handle;
-    } cross_api_fence;
+    } cross_api_fence {};
 
     std::vector<char> device_extensions;
     std::vector<char> instance_extensions;

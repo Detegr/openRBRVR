@@ -4,6 +4,7 @@
 #include <optional>
 #include <ranges>
 #include <unordered_map>
+#include <utility>
 #include <vector>
 #include <winver.h>
 
@@ -98,10 +99,13 @@ openRBRVR::openRBRVR(IRBRGame* g)
 
 openRBRVR::~openRBRVR()
 {
+    shutdown();
+}
+
+void openRBRVR::shutdown()
+{
     debug_overlay::shutdown();
-    if (g::vr) {
-        delete g::vr;
-    }
+    delete std::exchange(g::vr, nullptr);
 }
 
 void openRBRVR::HandleFrontEndEvents(char txtKeyboard, bool bUp, bool bDown, bool bLeft, bool bRight, bool bSelect)
