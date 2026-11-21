@@ -14,7 +14,10 @@
 #include "HandMesh.hpp"
 #include "VR.hpp"
 #include <array>
+#include <atomic>
 #include <d3d9.h>
+#include <mutex>
+#include <thread>
 
 struct OpenXRRenderContext {
     std::vector<ID3D11Texture2D*> shared_textures;
@@ -72,6 +75,31 @@ private:
     const bool menu_composition_layer;
     std::optional<RenderTarget> prepared_overlay_target;
 
+    // The watchdog resubmits the last released images with their original poses.
+    // A zero layer count means there is no successful submission to replay yet.
+    struct {
+        uint32_t count = 0;
+        std::vector<XrCompositionLayerProjectionView> views;
+        XrCompositionLayerProjection projection {};
+        XrCompositionLayerQuad overlay {};
+        XrDuration display_time_offset = 0;
+    } last_layers;
+
+    enum class FramePhase { Idle, Rendering, Taken, Submitting };
+    using Clock = std::chrono::steady_clock;
+    static constexpr auto takeover_delay = std::chrono::milliseconds(100);
+    FramePhase phase = FramePhase::Idle;
+    Clock::time_point takeover_at;
+    std::mutex frame_mutex;
+    std::atomic<bool> game_waiting { false };
+    std::jthread watchdog;
+    std::unique_lock<std::mutex> lock_frame();
+    void run_watchdog(std::stop_token stop);
+    bool wait_and_begin_frame(XrFrameState& state);
+    bool end_frame(XrTime display_time);
+    void prepare_swapchain_images(IDirect3DDevice9* dev);
+    void cache_frame_layers();
+
     PFN_xrConvertWin32PerformanceCounterToTimeKHR xr_convert_win32_performance_counter_to_time;
 
     struct {
@@ -124,6 +152,7 @@ public:
     bool update_vr_poses() override;
     void prepare_frames_for_hmd(IDirect3DDevice9* dev) override;
     void submit_frames_to_hmd(IDirect3DDevice9* dev) override;
+    void stop_watchdog();
     void reset_view() override;
     void render_hands(IDirect3DDevice9* dev, RenderTarget target) override;
     void capture_hand_lighting(IDirect3DDevice9* dev, const M4& game_view);

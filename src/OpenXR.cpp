@@ -13,6 +13,8 @@
 #include <d3d11_1.h>
 #include <ranges>
 
+using namespace std::chrono_literals;
+
 namespace g {
     bool api_layer_search_path_fixed;
 }
@@ -492,6 +494,9 @@ static void init_d3d11_shared_texture(size_t width, size_t height, int64_t fmt, 
 
 void OpenXR::init(IDirect3DDevice9* dev, IDirect3DExtensions9** vrdev, uint32_t companion_window_width, uint32_t companion_window_height, std::optional<XrPosef> old_view_pose)
 {
+    stop_watchdog();
+    phase = FramePhase::Idle;
+    last_layers.count = 0;
     gpu_timer.init(dev);
 
     XrGraphicsRequirementsD3D11KHR gfx_requirements = { .type = XR_TYPE_GRAPHICS_REQUIREMENTS_D3D11_KHR };
@@ -803,6 +808,7 @@ void OpenXR::init(IDirect3DDevice9* dev, IDirect3DExtensions9** vrdev, uint32_t 
     eye_pos[RightEye] = glm::identity<glm::mat4x4>();
     eye_pos[FocusLeft] = glm::identity<glm::mat4x4>();
     eye_pos[FocusRight] = glm::identity<glm::mat4x4>();
+    watchdog = std::jthread([this](std::stop_token t) { run_watchdog(t); });
 }
 
 static std::optional<XrPath> xr_string_to_path(const XrInstance& instance, const std::string& path)
@@ -1032,6 +1038,21 @@ static void copy_multiview_surfaces(RenderContext* ctx, RenderTarget left, Rende
 
 void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
 {
+    auto lock = lock_frame();
+    if (phase == FramePhase::Taken) {
+        // Keep the rendered poses but get a new display time after a takeover.
+        phase = wait_and_begin_frame(frame_state) ? FramePhase::Rendering : FramePhase::Idle;
+    }
+
+    if (phase == FramePhase::Rendering) {
+        phase = FramePhase::Submitting;
+        lock.unlock();
+        prepare_swapchain_images(dev);
+    }
+}
+
+void OpenXR::prepare_swapchain_images(IDirect3DDevice9* dev)
+{
     prepared_overlay_target.reset();
     const auto msaa_enabled = current_render_context->msaa != D3DMULTISAMPLE_NONE;
     const auto peripheral_msaa_enabled = g::cfg.quad_view_rendering && g::cfg.peripheral_msaa != D3DMULTISAMPLE_NONE;
@@ -1181,27 +1202,33 @@ void OpenXR::synchronize_graphics_apis(bool wait_for_cpu)
 
 void OpenXR::submit_frames_to_hmd(IDirect3DDevice9* dev)
 {
-    xr_context()->projection_views[LeftEye].fov = xr_context()->views[LeftEye].fov;
-    xr_context()->projection_views[LeftEye].pose = xr_context()->views[LeftEye].pose;
-    xr_context()->projection_views[RightEye].fov = xr_context()->views[RightEye].fov;
-    xr_context()->projection_views[RightEye].pose = xr_context()->views[RightEye].pose;
-    if (g::cfg.quad_view_rendering) {
-        xr_context()->projection_views[FocusLeft].fov = xr_context()->views[FocusLeft].fov;
-        xr_context()->projection_views[FocusLeft].pose = xr_context()->views[FocusLeft].pose;
-        xr_context()->projection_views[FocusRight].fov = xr_context()->views[FocusRight].fov;
-        xr_context()->projection_views[FocusRight].pose = xr_context()->views[FocusRight].pose;
+    auto lock = lock_frame();
+    if (phase == FramePhase::Submitting) {
+        cache_frame_layers();
+        if (!end_frame(frame_state.predictedDisplayTime)) {
+            last_layers.count = 0;
+        }
+        phase = FramePhase::Idle;
+        takeover_at = Clock::now() + takeover_delay;
     }
+}
 
-    XrCompositionLayerProjection projection_layer = {
+void OpenXR::cache_frame_layers()
+{
+    const auto& ctx = *xr_context();
+    last_layers.views = ctx.projection_views;
+    for (size_t i = 0; i < last_layers.views.size(); ++i) {
+        last_layers.views[i].fov = ctx.views[i].fov;
+        last_layers.views[i].pose = ctx.views[i].pose;
+    }
+    last_layers.projection = {
         .type = XR_TYPE_COMPOSITION_LAYER_PROJECTION,
-        .next = nullptr,
-        .layerFlags = 0,
         .space = space,
-        .viewCount = xr_context()->projection_views.size(),
-        .views = xr_context()->projection_views.data(),
+        .viewCount = static_cast<uint32_t>(last_layers.views.size()),
+        .views = last_layers.views.data(),
     };
 
-    XrCompositionLayerQuad overlay_layer {};
+    auto& overlay_layer = last_layers.overlay;
     if (prepared_overlay_target) {
         const bool menu_overlay = *prepared_overlay_target == GameMenu;
         overlay_layer = {
@@ -1241,22 +1268,77 @@ void OpenXR::submit_frames_to_hmd(IDirect3DDevice9* dev)
         overlay_layer.size = { 2.0f * half_width, 2.0f * half_width / static_cast<float>(companion_window_aspect_ratio) };
     }
 
-    XrCompositionLayerBaseHeader* layers[] = {
-        reinterpret_cast<XrCompositionLayerBaseHeader*>(&projection_layer),
-        reinterpret_cast<XrCompositionLayerBaseHeader*>(&overlay_layer),
-    };
+    last_layers.count = prepared_overlay_target ? 2u : 1u;
+    last_layers.display_time_offset = g::cfg.experimental.adjust_displaytime_ms * 1000000;
+}
 
-    constexpr auto ns_in_ms = 1000000;
-    XrFrameEndInfo frame_end_info = {
+bool OpenXR::end_frame(XrTime display_time)
+{
+    const XrCompositionLayerBaseHeader* layers[] = {
+        reinterpret_cast<const XrCompositionLayerBaseHeader*>(&last_layers.projection),
+        reinterpret_cast<const XrCompositionLayerBaseHeader*>(&last_layers.overlay),
+    };
+    const XrFrameEndInfo frame_end_info = {
         .type = XR_TYPE_FRAME_END_INFO,
-        .displayTime = frame_state.predictedDisplayTime + (g::cfg.experimental.adjust_displaytime_ms * ns_in_ms),
+        .displayTime = display_time + last_layers.display_time_offset,
         .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
-        .layerCount = prepared_overlay_target ? 2u : 1u,
+        .layerCount = last_layers.count,
         .layers = layers,
     };
 
-    if (auto res = xrEndFrame(session, &frame_end_info); res != XR_SUCCESS) {
+    const auto res = xrEndFrame(session, &frame_end_info);
+    if (XR_FAILED(res)) {
         dbg(std::format("xrEndFrame failed: {}", XrResultToString(instance, res)));
+    }
+    return XR_SUCCEEDED(res);
+}
+
+bool OpenXR::wait_and_begin_frame(XrFrameState& state)
+{
+    state = { .type = XR_TYPE_FRAME_STATE };
+    return XR_SUCCEEDED(xrWaitFrame(session, nullptr, &state)) && XR_SUCCEEDED(xrBeginFrame(session, nullptr));
+}
+
+std::unique_lock<std::mutex> OpenXR::lock_frame()
+{
+    // Give the game priority before the watchdog enters another xrWaitFrame.
+    game_waiting = true;
+    std::unique_lock lock(frame_mutex);
+    game_waiting = false;
+    return lock;
+}
+
+void OpenXR::run_watchdog(std::stop_token t)
+{
+    while (!t.stop_requested()) {
+        std::unique_lock lock(frame_mutex);
+        if (game_waiting || phase == FramePhase::Submitting || !last_layers.count || Clock::now() < takeover_at) {
+            lock.unlock();
+            std::this_thread::sleep_for(5ms);
+        } else if (phase == FramePhase::Rendering) {
+            // Takeover time elapsed, take the frame and serve cached frames.
+            // Finish the game's open frame once. On failure leave it to Present.
+            if (end_frame(frame_state.predictedDisplayTime)) {
+                phase = FramePhase::Taken;
+            } else {
+                takeover_at = Clock::time_point::max();
+            }
+        } else {
+            // Between frames or after takeover, xrWaitFrame paces the replays.
+            XrFrameState replay;
+            if (!wait_and_begin_frame(replay) || !end_frame(replay.predictedDisplayTime)) {
+                lock.unlock();
+                std::this_thread::sleep_for(10ms);
+            }
+        }
+    }
+}
+
+void OpenXR::stop_watchdog()
+{
+    if (watchdog.joinable()) {
+        watchdog.request_stop();
+        watchdog.join();
     }
 }
 
@@ -1319,6 +1401,8 @@ std::optional<XrViewState> OpenXR::update_views()
 
 bool OpenXR::update_vr_poses()
 {
+    auto lock = lock_frame();
+    phase = FramePhase::Idle;
     hand_tracking.hide();
     hand_mesh.clear();
     hand_lighting.reset();
@@ -1366,12 +1450,15 @@ bool OpenXR::update_vr_poses()
         recenter_view();
     }
 
-    if (auto res = xrBeginFrame(session, nullptr); res != XR_SUCCESS) {
+    if (auto res = xrBeginFrame(session, nullptr); XR_FAILED(res)) {
         dbg(std::format("xrBeginFrame: {}", XrResultToString(instance, res)));
+        return false;
     }
 
     update_hands(update_poses());
     gpu_timer.begin();
+    phase = FramePhase::Rendering;
+    takeover_at = Clock::now() + takeover_delay;
 
     return true;
 }
@@ -1410,6 +1497,7 @@ bool OpenXR::update_poses()
             return false;
         }
     }
+
     // Hands need both a valid head position and orientation.
     return (vs.viewStateFlags & valid) == valid;
 }
@@ -1716,10 +1804,16 @@ void OpenXR::recenter_view()
 
     space = new_space;
     view_pose = pose;
+
+    // The old space is gone, don't let the keep-alive thread submit layers that refer to it.
+    // This runs before xrBeginFrame in update_vr_poses, so the thread is not touching these.
+    last_layers.projection.space = new_space;
+    last_layers.overlay.space = new_space;
 }
 
 void OpenXR::shutdown_vr()
 {
+    stop_watchdog();
     hand_tracking.shutdown();
     hand_mesh.clear();
     if (glove_texture) {
