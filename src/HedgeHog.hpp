@@ -21,6 +21,9 @@ namespace hedgehog {
     // Culls testing only the given objects (indices to the object list)
     void cull_subset(void* world, std::span<const M4> clip_matrices, std::span<const int32_t> objects);
 
+    // Marks all the objects visible
+    void show_all(void* world);
+
     // Indices of the objects that were visible in the latest cull
     std::span<const int32_t> visible_objects(void* world);
 

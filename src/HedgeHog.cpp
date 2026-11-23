@@ -92,6 +92,10 @@ namespace hedgehog {
 
     static BoxTestResult box_test_multiple(const BoundingBox* box, std::span<const PlaneSet> sets)
     {
+        if (sets.empty()) {
+            return BoxTestResult::Inside;
+        }
+
         auto best = BoxTestResult::Outside;
         for (const auto& set : sets) {
             best = std::min(best, box_test(box, &set));
@@ -194,6 +198,11 @@ namespace hedgehog {
     void cull_subset(void* world, std::span<const M4> clip_matrices, std::span<const int32_t> objects)
     {
         cull_objects(world, clip_matrices, objects);
+    }
+
+    void show_all(void* world)
+    {
+        cull_objects(world, { }, std::nullopt);
     }
 
     std::span<const int32_t> visible_objects(void* p)

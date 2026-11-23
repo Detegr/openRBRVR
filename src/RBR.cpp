@@ -35,6 +35,7 @@ namespace g {
     static bool skip_cube_map;
     static bool is_rendering_cube_map;
     static bool is_rendering_car_shadow;
+    static bool is_rendering_menu_scene;
 
     // Objects visible in the left and right peripheral views, used for culling the focus views
     static std::vector<int32_t> peripheral_visible_objects[2];
@@ -213,7 +214,10 @@ namespace rbr {
 
     void __fastcall hedgehog_render(void* world, void* edx)
     {
-        if (g::vr && g::vr_render_target && !g::is_rendering_cube_map) {
+        if (g::vr && g::is_rendering_menu_scene && !g::is_rendering_cube_map) {
+            // Don't run culling in the menu scene
+            hedgehog::show_all(world);
+        } else if (g::vr && g::vr_render_target && !g::is_rendering_cube_map) {
             const auto target = g::vr_render_target.value();
             const auto multiview = dx::multiview_rendering_enabled();
 
@@ -619,6 +623,7 @@ namespace rbr {
 
         // The environment cube map is rendered during the first 3D scene render of the frame only
         g::skip_cube_map = false;
+        g::is_rendering_menu_scene = false;
 
         if (g::original_render_target) {
             g::original_render_target->Release();
@@ -653,6 +658,7 @@ namespace rbr {
 
             if (g::is_rendering_3d) {
                 const auto menu_scene_active = g::cfg.menu_scene && g::game_mode == GameMode::MainMenu && is_profile_loaded();
+                g::is_rendering_menu_scene = menu_scene_active && g::current_stage_id == 4;
 
                 if (menu_scene_active && g::current_stage_id == 4) {
                     // Prevent calling IRBRGame::WriteText so we don't flood the internal

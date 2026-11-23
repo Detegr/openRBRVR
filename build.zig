@@ -7,7 +7,7 @@ const OPENRBRVR_VERSION = .{
     .openRBRVR_Minor = "0",
     .openRBRVR_Patch = "0",
     .openRBRVR_Tweak = "0",
-    .openRBRVR_TweakStr = "-beta1",
+    .openRBRVR_TweakStr = "-beta2",
 };
 
 pub fn build(b: *std.Build) void {
