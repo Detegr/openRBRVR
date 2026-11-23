@@ -30,9 +30,12 @@ namespace hedgehog {
         if (!world->culling_enabled || !world->visibility_manager)
             return nullptr;
 
-        // HedgeHog culls with either camera 0 or 1
-        const auto camera_idx = std::max<uint32_t>(world->active_camera, 1);
-        return world->cameras_begin[camera_idx];
+        // Cull with the camera that is in use
+        const auto camera_count = static_cast<uint32_t>(world->cameras_end - world->cameras_begin);
+        if (world->active_camera >= camera_count)
+            return nullptr;
+
+        return world->cameras_begin[world->active_camera];
     }
 
     static Plane plane_from_rows(const M4& m, int row, float sign)
