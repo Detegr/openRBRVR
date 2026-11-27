@@ -34,6 +34,9 @@ public:
     bool update_vr_poses() override;
     void submit_frames_to_hmd(IDirect3DDevice9* dev) override;
     FrameTimingInfo get_frame_timing() override;
+    // The OpenVR function table used by this plugin has no property getters, so the
+    // runtime version and display period are not reported for OpenVR.
+    std::string get_runtime_info() const override { return "SteamVR"; }
     void reset_view() override
     {
         vr::VRChaperone()->ResetZeroPose(vr::ETrackingUniverseOrigin::TrackingUniverseSeated);

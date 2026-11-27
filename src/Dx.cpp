@@ -5,6 +5,7 @@
 #include "Menu.hpp"
 #include "OpenVR.hpp"
 #include "OpenXR.hpp"
+#include "PerfLog.hpp"
 #include "RBR.hpp"
 #include "Util.hpp"
 
@@ -289,6 +290,7 @@ namespace dx {
         const float cpu_ms = g::frame_start == std::chrono::steady_clock::time_point {}
             ? 0.0f
             : std::chrono::duration<float, std::milli>(frame_end - g::frame_start).count();
+        const auto frame_start = g::frame_start;
         g::frame_start = {};
 
         ret = g::hooks::present.call(g::d3d_dev, pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
@@ -297,8 +299,26 @@ namespace dx {
         if (g::vr && !g::vr_error) {
             g::vr->submit_frames_to_hmd(g::d3d_dev);
 
-            if (g::cfg.debug) {
-                debug_overlay::sample(cpu_ms);
+            if (g::cfg.debug || g::cfg.perf_log) {
+                // Query the frame timing once per frame, it's shared by the debug overlay and the performance log
+                const auto t = g::vr->get_frame_timing();
+                if (g::cfg.debug) {
+                    debug_overlay::sample(cpu_ms, t);
+                }
+                if (perflog::is_recording()) {
+                    perflog::on_frame({
+                        .frame_start = frame_start,
+                        .frame_end = frame_end,
+                        .cpu_ms = cpu_ms,
+                        // OpenXR reports the GPU time in seconds, OpenVR in milliseconds
+                        .gpu_ms = g::vr->get_runtime_type() == OPENXR ? t.gpu_total * 1000.0f : t.gpu_total,
+                        .wait_ms = t.cpu_wait_for_present,
+                        .present_ms = t.cpu_present_call,
+                        .display_delta_ms = t.display_delta_ms,
+                        .late = t.dropped_frames > 0 || t.mispresented_frames > 0,
+                        .skipped = t.should_render_false,
+                    });
+                }
             }
         }
 

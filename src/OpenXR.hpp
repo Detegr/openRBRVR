@@ -49,7 +49,11 @@ private:
     XrSystemId system_id;
     XrSpace space;
     XrSpace view_space;
-    XrFrameState frame_state;
+    XrFrameState frame_state = {};
+    // Frame pacing information for the performance log
+    XrTime last_display_time = 0;
+    float wait_frame_ms = 0.0f;
+    float display_delta_ms = 0.0f;
     int64_t swapchain_format;
     std::vector<XrSwapchain> swapchains;
     std::vector<std::vector<XrSwapchainImageD3D11KHR>> swapchain_images;
@@ -130,6 +134,8 @@ public:
     bool supports_hand_tracking() const override { return hand_tracking.supported(); }
     std::string get_hand_tracking_status() const override { return hand_tracking.status(); }
     FrameTimingInfo get_frame_timing() override;
+    std::string get_runtime_info() const override;
+    float get_display_period_ms() const override { return static_cast<float>(frame_state.predictedDisplayPeriod) / 1000000.0f; }
     VRRuntime get_runtime_type() const override { return OPENXR; }
     bool uses_menu_composition_layer() const override { return menu_composition_layer; }
 
