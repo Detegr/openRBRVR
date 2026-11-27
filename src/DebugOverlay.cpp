@@ -146,9 +146,9 @@ namespace debug_overlay {
 
     }
 
-    void sample(float cpu_ms)
+    void sample(float cpu_ms, const FrameTimingInfo& timing)
     {
-        g::last_frame_timing = g::vr->get_frame_timing();
+        g::last_frame_timing = timing;
         g::latest.sampled_at = std::chrono::steady_clock::now();
         g::latest.cpu_ms = cpu_ms;
 

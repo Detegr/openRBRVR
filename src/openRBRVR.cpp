@@ -21,6 +21,7 @@
 #include "OpenXR.hpp"
 #include "QuadViewsConfig.hpp"
 #include "QuadViewsDefaults.hpp"
+#include "PerfLog.hpp"
 #include "Quaternion.hpp"
 #include "RBR.hpp"
 #include "Util.hpp"
@@ -114,6 +115,7 @@ openRBRVR::~openRBRVR()
 
 void openRBRVR::shutdown()
 {
+    perflog::end_run("quit");
     debug_overlay::shutdown();
     delete std::exchange(g::vr, nullptr);
 }

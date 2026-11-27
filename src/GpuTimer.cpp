@@ -30,7 +30,7 @@ void GpuTimer::discard_queries()
 
 void GpuTimer::begin()
 {
-    if (!g::cfg.debug || !device || state == State::Pending) {
+    if (!(g::cfg.debug || g::cfg.perf_log) || !device || state == State::Pending) {
         return;
     }
 
