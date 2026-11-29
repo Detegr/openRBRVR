@@ -30,9 +30,21 @@ openRBRVR::openRBRVR(IRBRGame* g)
     g::game = g;
     dbg("Hooking DirectX");
 
-    auto d3ddll = GetModuleHandle("d3d9.dll");
+    auto d3ddll = GetModuleHandleA("d3d9.dll");
     if (!d3ddll) {
-        dbg("failed to get handle to d3d9.dll\n");
+        d3ddll = LoadLibraryA("d3d9.dll");
+        if (!d3ddll) {
+            dbg("failed to load d3d9.dll\n");
+            return;
+        }
+    }
+
+    dx::create_extensions = reinterpret_cast<decltype(dx::create_extensions)>(GetProcAddress(d3ddll, "Direct3DCreateExtensions"));
+    if (!dx::create_extensions) {
+        dbg("Incompatible d3d9.dll");
+        MessageBoxA(nullptr,
+            "The VR plugin failed to start because an incompatible version of d3d9.dll is present in the RBR folder.",
+            "openRBRVR - Incompatible d3d9.dll", MB_OK | MB_ICONERROR);
         return;
     }
 

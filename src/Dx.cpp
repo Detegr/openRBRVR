@@ -27,6 +27,8 @@ namespace g {
 }
 
 namespace dx {
+    decltype(create_extensions) create_extensions = nullptr;
+
     namespace shader {
         static M4 current_projection_matrix;
         static M4 current_projection_matrix_inverse;
@@ -66,6 +68,10 @@ namespace dx {
 
     bool add_vertex_shader(IDirect3DVertexShader9* shader)
     {
+        if (!g::d3d_vr) {
+            return false;
+        }
+
         patch_spirv_shader_registers(shader);
         g::base_game_multiview_shaders.push_back(shader);
         return true;
@@ -627,7 +633,7 @@ namespace dx {
         }
 
         *ppReturnedDeviceInterface = dev;
-        Direct3DCreateExtensions(dev, &g::d3d_vr);
+        create_extensions(dev, &g::d3d_vr);
 
         dev->SetRenderState(D3DRS_MULTISAMPLEANTIALIAS, 1);
         for (auto i = D3DVERTEXTEXTURESAMPLER0; i <= D3DVERTEXTEXTURESAMPLER3; ++i) {

@@ -72,6 +72,7 @@ pub fn build(b: *std.Build) void {
     mod.addIncludePath(.{ .cwd_relative = "thirdparty/openvr" });
     mod.addIncludePath(.{ .cwd_relative = "thirdparty/openxr" });
     mod.addIncludePath(.{ .dependency = .{ .dependency = dxvk, .sub_path = "include" } });
+    mod.addIncludePath(d3d9.getEmittedIncludeTree());
 
     const dll = b.addLibrary(.{
         .name = "openRBRVR",
@@ -99,11 +100,9 @@ pub fn build(b: *std.Build) void {
 
     mod.addConfigHeader(versionHeader);
     mod.addWin32ResourceFile(.{ .file = resourceFile.getOutputFile() });
-    mod.linkLibrary(d3d9);
 
     mod.linkSystemLibrary("advapi32", .{});
     mod.linkSystemLibrary("d3d11", .{});
-    mod.linkSystemLibrary("d3d9", .{});
     mod.linkSystemLibrary("dxgi", .{});
     mod.linkSystemLibrary("openvr_api", .{});
     mod.addObjectFile(b.path("thirdparty/lib/openxr_loader.lib"));

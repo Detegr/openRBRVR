@@ -6,6 +6,8 @@
 #include <d3d9.h>
 
 namespace dx {
+    extern HRESULT (WINAPI* create_extensions)(IDirect3DDevice9*, IDirect3DExtensions9**);
+
     constexpr uint32_t multiview_view_count = 2;
 
     inline bool multiview_rendering_enabled() { return g::cfg.multiview && !g::cfg.experimental.disable_multiview; }
