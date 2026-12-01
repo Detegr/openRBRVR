@@ -15,6 +15,10 @@
             .url = "https://codeberg.org/openRBRPlugins/dxvk/archive/3.1.1.tar.gz",
             .hash = "dxvk-3.1.1-DMArsQe0RwAsSa4js3RF8J24eXMjHiwd9I9NhQg31LWm",
         },
+        .dxvk_241 = .{
+            .url = "https://codeberg.org/openRBRPlugins/dxvk/archive/2.4.1.tar.gz",
+            .hash = "dxvk-2.4.1-DMArsYpcVwCOSc0SNPObG7umW_dDV8x0enxrApi3lCNv",
+        },
     },
     .fingerprint = 0x5781faea52030520,
 }

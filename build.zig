@@ -7,7 +7,7 @@ const OPENRBRVR_VERSION = .{
     .openRBRVR_Minor = "0",
     .openRBRVR_Patch = "0",
     .openRBRVR_Tweak = "0",
-    .openRBRVR_TweakStr = "-beta2",
+    .openRBRVR_TweakStr = "-beta3",
 };
 
 pub fn build(b: *std.Build) void {
@@ -30,6 +30,11 @@ pub fn build(b: *std.Build) void {
         .optimize = optimize,
     });
     const d3d9 = dxvk.artifact("d3d9");
+
+    const dxvk_241 = b.dependency("dxvk_241", .{
+        .target = target,
+        .optimize = optimize,
+    });
 
     var mod = b.createModule(.{
         .target = target,
@@ -129,6 +134,14 @@ pub fn build(b: *std.Build) void {
         .dest_dir = .{ .override = .{ .custom = "." } },
         .h_dir = .disabled,
         .implib_dir = .disabled,
+    }).step);
+
+    b.getInstallStep().dependOn(&b.addInstallArtifact(dxvk_241.artifact("d3d9"), .{
+        .dest_dir = .{ .override = .{ .custom = "." } },
+        .h_dir = .disabled,
+        .implib_dir = .disabled,
+        .pdb_dir = .disabled,
+        .dest_sub_path="d3d9.dll.2.4.1",
     }).step);
 
     // For compile_commands.json
