@@ -1,6 +1,6 @@
 .{
     .name = .openRBRVR,
-    .version = "0.0.0", // This is not a Zig package
+    .version = "3.0.0-beta4",
     .paths = .{"src"},
     .dependencies = .{
         .compile_commands = .{

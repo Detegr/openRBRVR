@@ -1,5 +1,5 @@
-#define VERSION @openRBRVR_Major@,@openRBRVR_Minor@,@openRBRVR_Patch@,@openRBRVR_Tweak@
-#define VERSION_STR "@openRBRVR_Major@.@openRBRVR_Minor@.@openRBRVR_Patch@@openRBRVR_TweakStr@\0"
+#define VERSION @openRBRVR_WindowsVersion@
+#define VERSION_STR "@openRBRVR_Version@\0"
 
 #include <windows.h>
 

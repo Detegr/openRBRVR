@@ -2,14 +2,6 @@ const std = @import("std");
 const version = @import("build.zig.zon").version;
 const zcc = @import("compile_commands");
 
-const OPENRBRVR_VERSION = .{
-    .openRBRVR_Major = "3",
-    .openRBRVR_Minor = "0",
-    .openRBRVR_Patch = "0",
-    .openRBRVR_Tweak = "0",
-    .openRBRVR_TweakStr = "-beta3",
-};
-
 pub fn build(b: *std.Build) void {
     const supported_targets = &.{
         std.Target.Query{ .cpu_arch = .x86, .os_tag = .windows, .abi = .gnu },
@@ -85,20 +77,23 @@ pub fn build(b: *std.Build) void {
         .root_module = mod,
     });
 
+    const semver = comptime std.SemanticVersion.parse(version) catch @compileError("build.zig.zon must specify a semantic version");
     const versionHeader = b.addConfigHeader(
         .{
             .style = .{ .cmake = b.path("src/Version.hpp.in") },
             .include_path = "Version.hpp",
         },
-        OPENRBRVR_VERSION,
+        .{ .openRBRVR_Version = version },
     );
-
     const resourceFile = b.addConfigHeader(
         .{
             .style = .{ .cmake = b.path("src/Version.rc.in") },
             .include_path = "Version.rc",
         },
-        OPENRBRVR_VERSION,
+        .{
+            .openRBRVR_Version = version,
+            .openRBRVR_WindowsVersion = b.fmt("{d},{d},{d},0", .{ semver.major, semver.minor, semver.patch }),
+        },
     );
 
     mod.addLibraryPath(b.path("thirdparty/dll"));
