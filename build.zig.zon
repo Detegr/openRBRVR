@@ -12,8 +12,8 @@
             .hash = "minhook-1.3.4-MP301TB1AQAT9qTEXmnvj_mZgxFNFNbzriEMsi_-NEij",
         },
         .dxvk = .{
-            .url = "https://codeberg.org/openRBRPlugins/dxvk/archive/3.1.1.tar.gz",
-            .hash = "dxvk-3.1.1-DMArsQe0RwAsSa4js3RF8J24eXMjHiwd9I9NhQg31LWm",
+            .url = "https://codeberg.org/openRBRPlugins/dxvk/archive/3.2.tar.gz",
+            .hash = "dxvk-3.2.0-DMArsRyESADHBMwk7sIuFJWhKnmFHNbi8LS2xg-ixmy3",
         },
         .dxvk_241 = .{
             .url = "https://codeberg.org/openRBRPlugins/dxvk/archive/2.4.1.tar.gz",
