@@ -7,6 +7,7 @@
 
 #include <array>
 #include <format>
+#include <string>
 
 void select_menu(size_t menuIdx);
 
@@ -45,6 +46,27 @@ void recenter_vr()
 static void toggle_horizon_lock_bit(HorizonLock lock_bit)
 {
     g::cfg.lock_to_horizon = static_cast<HorizonLock>(g::cfg.lock_to_horizon ^ lock_bit);
+}
+
+static std::string horizon_lock_time_text(const std::string& axis, float seconds)
+{
+    if (seconds == Config::full_horizon_lock) {
+        return std::format("{} smoothing time: Full", axis);
+    }
+    return std::format("{} smoothing time: {:.2f} seconds", axis, seconds);
+}
+
+static void adjust_horizon_lock_time(float* seconds, float step, float maximum)
+{
+    if (*seconds == Config::full_horizon_lock) {
+        if (step < 0.0f) {
+            *seconds = maximum;
+        }
+    } else if (step > 0.0f && *seconds >= maximum) {
+        *seconds = Config::full_horizon_lock;
+    } else {
+        *seconds = std::clamp(*seconds + step, std::abs(step), maximum);
+    }
 }
 
 static void ChangeCompanionMode(bool forward)
@@ -216,12 +238,12 @@ static class Menu horizon_lock_menu = { "openRBRVR headset movement settings", {
     .right_action = [] { toggle_horizon_lock_bit(HorizonLock::LOCK_PITCH); },
     .select_action = [] { toggle_horizon_lock_bit(HorizonLock::LOCK_PITCH); },
   },
-  { .text = [] { return std::format("Pitch Time Dampen: {:.2f} seconds", g::cfg.lowpass_pitch_filter); },
+  { .text = [] { return horizon_lock_time_text("Pitch", g::cfg.lowpass_pitch_filter); },
     .long_text = {
-        "Insert time value (in seconds) to be smoothed by low-pass filter for", "the pitch (front-back) axis.",
+        "Insert time value (in seconds) to be smoothed by low-pass filter for", "the pitch (front-back) axis. Choose Full to disable dampening.",
     },
-    .left_action = [] { g::cfg.lowpass_pitch_filter = std::max<float>(0.05, (g::cfg.lowpass_pitch_filter - 0.05f)); },
-    .right_action = [] { g::cfg.lowpass_pitch_filter = std::min<float>(3.0, (g::cfg.lowpass_pitch_filter + 0.05f)); },
+    .left_action = [] { adjust_horizon_lock_time(&g::cfg.lowpass_pitch_filter, -0.05f, 3.0f); },
+    .right_action = [] { adjust_horizon_lock_time(&g::cfg.lowpass_pitch_filter, 0.05f, 3.0f); },
     .visible = [] { return (g::cfg.lock_to_horizon & HorizonLock::LOCK_PITCH) != 0; }
   },
   { .text = [] { return std::format("Lock roll: {}", (g::cfg.lock_to_horizon & HorizonLock::LOCK_ROLL) != 0 ? "ON" : "OFF"); },
@@ -234,12 +256,12 @@ static class Menu horizon_lock_menu = { "openRBRVR headset movement settings", {
     .right_action = [] { toggle_horizon_lock_bit(HorizonLock::LOCK_ROLL); },
     .select_action = [] { toggle_horizon_lock_bit(HorizonLock::LOCK_ROLL); },
   },
-  { .text = [] { return std::format("Roll Time Dampen: {:.2f} seconds", g::cfg.lowpass_roll_filter); },
+  { .text = [] { return horizon_lock_time_text("Roll", g::cfg.lowpass_roll_filter); },
     .long_text = {
         "Insert time value (in seconds) to be smoothed by low-pass filter for", "the roll (left-right) axis.",
     },
-    .left_action = [] { g::cfg.lowpass_roll_filter = std::max<float>(0.05, (g::cfg.lowpass_roll_filter - 0.05f)); },
-    .right_action = [] { g::cfg.lowpass_roll_filter = std::min<float>(3.0, (g::cfg.lowpass_roll_filter + 0.05f)); },
+    .left_action = [] { adjust_horizon_lock_time(&g::cfg.lowpass_roll_filter, -0.05f, 3.0f); },
+    .right_action = [] { adjust_horizon_lock_time(&g::cfg.lowpass_roll_filter, 0.05f, 3.0f); },
     .visible = [] { return (g::cfg.lock_to_horizon & HorizonLock::LOCK_ROLL) != 0; }
   },
   { .text = [] { return std::format("Lock yaw: {}", (g::cfg.lock_to_horizon & HorizonLock::LOCK_YAW) != 0 ? "ON" : "OFF"); },
@@ -252,12 +274,12 @@ static class Menu horizon_lock_menu = { "openRBRVR headset movement settings", {
     .right_action = [] { toggle_horizon_lock_bit(HorizonLock::LOCK_YAW); },
     .select_action = [] { toggle_horizon_lock_bit(HorizonLock::LOCK_YAW); },
   },
-  { .text = [] { return std::format("Yaw Time Dampen: {:.2f} seconds", g::cfg.lowpass_yaw_filter); },
+  { .text = [] { return horizon_lock_time_text("Yaw", g::cfg.lowpass_yaw_filter); },
     .long_text = {
-        "Insert time value (in seconds) to be smoothed by low-pass filter for", "the yaw (direction) axis.",
+        "Insert time value (in seconds) to be smoothed by low-pass filter for", "the yaw (direction) axis. Choose Full to disable dampening.",
     },
-    .left_action = [] { g::cfg.lowpass_yaw_filter = std::max<float>(0.01, (g::cfg.lowpass_yaw_filter - 0.01f)); },
-    .right_action = [] { g::cfg.lowpass_yaw_filter = std::min<float>(0.5, (g::cfg.lowpass_yaw_filter + 0.01f)); },
+    .left_action = [] { adjust_horizon_lock_time(&g::cfg.lowpass_yaw_filter, -0.01f, 0.5f); },
+    .right_action = [] { adjust_horizon_lock_time(&g::cfg.lowpass_yaw_filter, 0.01f, 0.5f); },
     .visible = [] { return (g::cfg.lock_to_horizon & HorizonLock::LOCK_YAW) != 0; }
   },
   { .text = [] { return std::format("Lock Percentage: {}%", g::cfg.horizon_lock_multiplier * 100); },

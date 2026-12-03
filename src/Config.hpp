@@ -83,6 +83,8 @@ struct RenderContextConfig {
 };
 
 struct Config {
+    static constexpr float full_horizon_lock = -1.0f;
+
     float menu_size = 1.0;
     bool menu_scene = true;
     float overlay_size = 1.0;

@@ -282,6 +282,19 @@ namespace rbr {
         return reference + diff;
     }
 
+    static double horizon_lock_offset(double angle, float seconds, double* previous)
+    {
+        if (seconds == Config::full_horizon_lock) {
+            *previous = 0.0;
+            return angle;
+        }
+
+        const auto alpha = 1.0 - exp(-(1.0 / g::target_fps) / seconds);
+        const auto unwrapped = unwrap_angle(angle, *previous);
+        *previous = alpha * unwrapped + (1.0 - alpha) * *previous;
+        return unwrapped - *previous;
+    }
+
     void update_horizon_lock_matrix()
     {
         const auto horizon_lock_game_mode = is_using_cockpit_camera() && (g::game_mode == Driving || g::game_mode == Replay);
@@ -295,26 +308,9 @@ namespace rbr {
             const auto yaw = (g::cfg.lock_to_horizon & HorizonLock::LOCK_YAW) ? glm::roll(q) * multiplier : 0.0f; // somehow in glm the axis is roll
 
             if (horizon_lock_game_mode) {
-                const auto pitch_alpha = 1.0 - exp(-(1.0 / g::target_fps) / g::cfg.lowpass_pitch_filter);
-                const auto roll_alpha = 1.0 - exp(-(1.0 / g::target_fps) / g::cfg.lowpass_roll_filter);
-                const auto yaw_alpha = 1.0 - exp(-(1.0 / g::target_fps) / g::cfg.lowpass_yaw_filter);
-
-                // Unwrap angles to prevent discontinuity at +-pi
-                const auto pitch_unwrapped = unwrap_angle(pitch, g::previous_frame_pitch);
-                const auto roll_unwrapped = unwrap_angle(roll, g::previous_frame_roll);
-                const auto yaw_unwrapped = unwrap_angle(yaw, g::previous_frame_yaw);
-
-                const auto pitch_new = pitch_alpha * pitch_unwrapped + (1.0 - pitch_alpha) * g::previous_frame_pitch;
-                const auto roll_new = roll_alpha * roll_unwrapped + (1.0 - roll_alpha) * g::previous_frame_roll;
-                const auto yaw_new = yaw_alpha * yaw_unwrapped + (1.0 - yaw_alpha) * g::previous_frame_yaw;
-
-                const auto pitch_offset = pitch_unwrapped - pitch_new;
-                const auto roll_offset = roll_unwrapped - roll_new;
-                const auto yaw_offset = yaw_unwrapped - yaw_new;
-
-                g::previous_frame_pitch = pitch_new;
-                g::previous_frame_roll = roll_new;
-                g::previous_frame_yaw = yaw_new;
+                const auto pitch_offset = horizon_lock_offset(pitch, g::cfg.lowpass_pitch_filter, &g::previous_frame_pitch);
+                const auto roll_offset = horizon_lock_offset(roll, g::cfg.lowpass_roll_filter, &g::previous_frame_roll);
+                const auto yaw_offset = horizon_lock_offset(yaw, g::cfg.lowpass_yaw_filter, &g::previous_frame_yaw);
 
                 glm::quat cancel_car_rotation = glm::normalize(glm::quat(glm::vec3(pitch_offset, -yaw_offset, roll_offset)));
                 g::horizon_lock_matrix = glm::mat4_cast(cancel_car_rotation);
