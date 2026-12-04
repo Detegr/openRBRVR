@@ -28,6 +28,7 @@ extern "C" __declspec(dllexport) int64_t openRBRVR_Exec(ApiOperation ops, uint64
 {
     if (ops == SET_REVERSE_Z) {
         g::reverse_z = value != 0;
+        return 0;
     }
 
     if (ops & GET_VIEW_INFO) {
