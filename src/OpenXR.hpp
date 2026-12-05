@@ -59,6 +59,8 @@ private:
     bool reset_view_requested;
     HandTracking hand_tracking;
     HandMesh hand_mesh;
+    std::optional<HandLighting> hand_lighting;
+    bool hand_mesh_shaded = false;
     IDirect3DTexture9* glove_texture = nullptr;
     std::chrono::steady_clock::time_point last_glove_texture_attempt { };
     std::chrono::steady_clock::time_point last_hand_frame_log { };
@@ -123,6 +125,7 @@ public:
     void submit_frames_to_hmd(IDirect3DDevice9* dev) override;
     void reset_view() override;
     void render_hands(IDirect3DDevice9* dev, RenderTarget target) override;
+    void capture_hand_lighting(IDirect3DDevice9* dev, const M4& game_view);
     bool supports_hand_tracking() const override { return hand_tracking.supported(); }
     std::string get_hand_tracking_status() const override { return hand_tracking.status(); }
     FrameTimingInfo get_frame_timing() override;

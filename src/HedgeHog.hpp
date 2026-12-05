@@ -128,7 +128,9 @@ namespace hedgehog {
         uint8_t _pad1[0x178 - 0x164];
         CHH_CameraFreeFly** cameras_begin; // 0x178
         CHH_CameraFreeFly** cameras_end; // 0x17c
-        uint8_t _pad2[0x3a0 - 0x180];
+        uint8_t _pad2[0x254 - 0x180];
+        void* player_car; // 0x254
+        uint8_t _pad_after_player_car[0x3a0 - 0x258];
         VisibilityManager* visibility_manager; // 0x3a0
         uint8_t _pad3[0x3c8 - 0x3a4];
         uint8_t culling_enabled; // 0x3c8
@@ -160,6 +162,7 @@ namespace hedgehog {
     static_assert(offsetof(VisibilityData, visible_object_indices) == 0x284);
     static_assert(offsetof(CHH_World, active_camera) == 0x160);
     static_assert(offsetof(CHH_World, cameras_begin) == 0x178);
+    static_assert(offsetof(CHH_World, player_car) == 0x254);
     static_assert(offsetof(CHH_World, visibility_manager) == 0x3a0);
     static_assert(offsetof(CHH_World, culling_enabled) == 0x3c8);
 }

@@ -37,6 +37,7 @@ namespace dx {
     namespace fixedfunction {
         static D3DMATRIX current_projection_matrix[4];
         static D3DMATRIX current_view_matrix[4];
+        static std::optional<M4> game_view;
     }
 
     using rbr::GameMode;
@@ -46,6 +47,7 @@ namespace dx {
     // the original render target is respected and restored at the end of the pipeline.
     void render_vr_eye(void* p, RenderTarget eye, bool clear)
     {
+        fixedfunction::game_view.reset();
         g::vr_render_target = eye;
         if (g::vr->prepare_vr_rendering(g::d3d_dev, eye, clear)) {
             g::hooks::render.call(p);
@@ -549,14 +551,18 @@ namespace dx {
 
                 return ret;
             } else if (State == D3DTS_VIEW) {
+                const auto game_view = m4_from_d3d(*pMatrix);
+                if (target == LeftEye) {
+                    fixedfunction::game_view = game_view;
+                }
                 fixedfunction::current_view_matrix[target] = d3d_from_m4(
-                    g::vr->get_eye_pos(target) * g::vr->get_pose(target) * g::flip_z_matrix * rbr::get_horizon_lock_matrix() * m4_from_d3d(*pMatrix));
+                    g::vr->get_eye_pos(target) * g::vr->get_pose(target) * g::flip_z_matrix * rbr::get_horizon_lock_matrix() * game_view);
                 auto ret = g::hooks::set_transform.call(g::d3d_dev, D3DTS_VIEW_LEFT, &fixedfunction::current_view_matrix[target]);
 
                 if (multiview_rendering_enabled()) {
                     const auto multiview_target = render_target_counterpart(target);
                     fixedfunction::current_view_matrix[multiview_target] = d3d_from_m4(
-                        g::vr->get_eye_pos(multiview_target) * g::vr->get_pose(multiview_target) * g::flip_z_matrix * rbr::get_horizon_lock_matrix() * m4_from_d3d(*pMatrix));
+                        g::vr->get_eye_pos(multiview_target) * g::vr->get_pose(multiview_target) * g::flip_z_matrix * rbr::get_horizon_lock_matrix() * game_view);
                     ret |= g::hooks::set_transform.call(g::d3d_dev, D3DTS_VIEW_RIGHT, &fixedfunction::current_view_matrix[multiview_target]);
                 }
 
@@ -595,6 +601,9 @@ namespace dx {
                 //   that well.
                 return 0;
             }
+        }
+        if (rbr::is_rendering_car() && fixedfunction::game_view && g::vr && g::vr->get_runtime_type() == OPENXR) {
+            static_cast<OpenXR*>(g::vr)->capture_hand_lighting(This, *fixedfunction::game_view);
         }
         return g::hooks::draw_indexed_primitive.call(g::d3d_dev, PrimitiveType, BaseVertexIndex, MinVertexIndex, NumVertices, startIndex, primCount);
     }

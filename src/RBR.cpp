@@ -23,6 +23,7 @@ namespace g {
     static bool is_driving;
     static bool is_rendering_3d;
     static bool is_rendering_car;
+    static void* player_car;
     static bool is_rendering_wet_windscreen;
     static M3* car_rotation_ptr;
     static int session_recenter_frame_counter;
@@ -94,6 +95,7 @@ namespace rbr {
     // From hedgehog3d.dll. We can't resolve the real addresses here.
     static uintptr_t PARTICLE_HANDLING_CHECK_ADDR = 0x10076672;
     static constexpr uintptr_t RENDER_CUBE_MAP_ADDR = 0x10069cf0;
+    static constexpr uintptr_t RENDER_CAR_ADDR = 0x10015530;
     static constexpr uintptr_t RENDER_CAR_SHADOW_ADDR = 0x10068a40;
     static constexpr uintptr_t HEDGEHOG_RENDER_ADDR = 0x100674e0;
     static constexpr uintptr_t HEDGEHOG_CULL_FUNCTION_ADDR = 0x10062dd0;
@@ -200,6 +202,21 @@ namespace rbr {
         return g::is_rendering_car_shadow;
     }
 
+    bool is_rendering_car()
+    {
+        return g::is_rendering_car;
+    }
+
+    void __stdcall render_car(void* car, uint32_t mode)
+    {
+        // Modes 0 and 1 draw the car with its materials.
+        const bool draw_with_materials = mode == 0 || mode == 1;
+        const bool previous = g::is_rendering_car;
+        g::is_rendering_car = draw_with_materials && car == g::player_car && g::vr_render_target == LeftEye && !g::is_rendering_cube_map;
+        g::hooks::render_car.call(car, mode);
+        g::is_rendering_car = previous;
+    }
+
     void __attribute__((regparm(1))) render_car_shadow(void* world)
     {
         g::is_rendering_car_shadow = true;
@@ -243,7 +260,11 @@ namespace rbr {
                 }
             }
         }
+
+        const auto previous_car = g::player_car;
+        g::player_car = static_cast<hedgehog::CHH_World*>(world)->player_car;
         g::hooks::hedgehog_render.call(world, edx);
+        g::player_car = previous_car;
     }
 
     static uintptr_t get_camera_info_ptr()
@@ -442,6 +463,14 @@ namespace rbr {
                     g::hooks::render_car_shadow = Hook(reinterpret_cast<decltype(render_car_shadow)*>(get_hedgehog_address(RENDER_CAR_SHADOW_ADDR)), &render_car_shadow);
                     g::hooks::hedgehog_render = Hook(*reinterpret_cast<decltype(hedgehog_render)*>(get_hedgehog_address(HEDGEHOG_RENDER_ADDR)), hedgehog_render);
                     g::hooks::hedgehog_cull = Hook(reinterpret_cast<decltype(&hedgehog::hedgehog_cull)>(get_hedgehog_address(HEDGEHOG_CULL_FUNCTION_ADDR)), &hedgehog::hedgehog_cull);
+                    if (g::vr && g::vr->get_runtime_type() == OPENXR) {
+                        const auto address = get_hedgehog_address(RENDER_CAR_ADDR);
+                        try {
+                            g::hooks::render_car = Hook(reinterpret_cast<decltype(&render_car)>(address), render_car);
+                        } catch (const std::runtime_error& error) {
+                            dbg(std::format("Could not hook car lighting: {}", error.what()));
+                        }
+                    }
                 }
             }
         }

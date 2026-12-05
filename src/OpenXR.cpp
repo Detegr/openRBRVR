@@ -5,6 +5,7 @@
 #include "Globals.hpp"
 #include "HandTexture.hpp"
 #include "Util.hpp"
+#include <cmath>
 #include <gtx/quaternion.hpp>
 #include <ranges>
 #include <thread>
@@ -1319,6 +1320,8 @@ bool OpenXR::update_vr_poses()
 {
     hand_tracking.hide();
     hand_mesh.clear();
+    hand_lighting.reset();
+    hand_mesh_shaded = false;
     if (g::cfg.openxr_motion_compensation) {
         update_hand_poses();
     }
@@ -1434,6 +1437,55 @@ void OpenXR::update_visual_hands(bool valid_views)
             hand_tracking.status(), static_cast<int>(rbr::get_game_mode()), rbr::is_using_cockpit_camera(), rbr::is_rendering_3d(), g::cfg.threedof,
             hand_view_flags, eligible, hand_mesh.vertices.size(), is_using_quad_view_rendering(), dx::multiview_rendering_enabled()));
     }
+}
+
+void OpenXR::capture_hand_lighting(IDirect3DDevice9* dev, const M4& game_view)
+{
+    if (hand_mesh.indices.empty() || hand_lighting || hand_mesh_shaded) {
+        return;
+    }
+
+    DWORD state;
+    if (dev->GetRenderState(D3DRS_ALPHABLENDENABLE, &state) != D3D_OK || state
+        || dev->GetRenderState(D3DRS_ZWRITEENABLE, &state) != D3D_OK || !state) {
+        return;
+    }
+    IDirect3DVertexShader9* shader = nullptr;
+    if (g::hooks::get_vertex_shader.call(dev, &shader) != D3D_OK || !shader) {
+        return;
+    }
+    shader->Release();
+
+    // RBR's car shaders use these constants for the ambient and directional light.
+    glm::vec4 light_ray;
+    glm::vec4 diffuse_multiplier;
+    glm::vec4 car_lighting;
+    glm::vec4 character_lighting;
+    if (dev->GetVertexShaderConstantF(41, glm::value_ptr(light_ray), 1) != D3D_OK
+        || dev->GetVertexShaderConstantF(68, glm::value_ptr(diffuse_multiplier), 1) != D3D_OK
+        || dev->GetVertexShaderConstantF(80, glm::value_ptr(car_lighting), 1) != D3D_OK
+        || dev->GetVertexShaderConstantF(93, glm::value_ptr(character_lighting), 1) != D3D_OK) {
+        return;
+    }
+
+    // Put the sun direction in the same space as the hand normals.
+    const auto world_to_tracking = M3(g::flip_z_matrix * rbr::get_horizon_lock_matrix() * game_view);
+    const auto direction_to_light = world_to_tracking * -glm::vec3(light_ray);
+    const auto direction_length_squared = glm::dot(direction_to_light, direction_to_light);
+    const auto ambient = glm::vec3(character_lighting) * car_lighting.x * glm::vec3(diffuse_multiplier);
+    const auto diffuse = car_lighting.y * glm::vec3(diffuse_multiplier);
+    for (const auto value : { direction_length_squared, ambient.r, ambient.g, ambient.b, diffuse.r, diffuse.g, diffuse.b, car_lighting.w }) {
+        if (!std::isfinite(value)) {
+            return;
+        }
+    }
+
+    hand_lighting = HandLighting {
+        .direction_to_light = direction_to_light,
+        .ambient = ambient,
+        .diffuse = direction_length_squared >= 0.000001f ? diffuse : glm::vec3(0.0f),
+        .diffuse_floor = car_lighting.w,
+    };
 }
 
 void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
@@ -1564,6 +1616,10 @@ void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
     check(dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE));
 
     if (success) {
+        if (!hand_mesh_shaded) {
+            shade_hand_mesh(hand_mesh, hand_lighting);
+            hand_mesh_shaded = true;
+        }
         check(dev->DrawIndexedPrimitiveUP(D3DPT_TRIANGLELIST, 0, static_cast<UINT>(hand_mesh.vertices.size()),
                   static_cast<UINT>(hand_mesh.indices.size() / 3), hand_mesh.indices.data(), D3DFMT_INDEX16,
                   hand_mesh.vertices.data(), sizeof(HandVertex)),
@@ -1582,9 +1638,15 @@ void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
             IDirect3DSurface9* bound_depth = nullptr;
             dev->GetRenderTarget(0, &bound_target);
             dev->GetDepthStencilSurface(&bound_depth);
-            dbg(std::format("Hand draw OK: eye={}, vertices={}, borrowedScene={}, targetMatches={}, depthMatches={}, viewport={}x{}; model=Valve red gloves, triangles={}",
+            dbg(std::format("Hand draw OK: eye={}, vertices={}, borrowedScene={}, targetMatches={}, depthMatches={}, viewport={}x{}; model=Valve red gloves, triangles={}, lighting={}",
                 static_cast<int>(target), hand_mesh.vertices.size(), borrowed_scene,
-                bound_target == current_render_context->dx_surface[target], bound_depth == current_render_context->dx_depth_stencil_surface[target], width, height, hand_mesh.indices.size() / 3));
+                bound_target == current_render_context->dx_surface[target], bound_depth == current_render_context->dx_depth_stencil_surface[target],
+                width, height, hand_mesh.indices.size() / 3, hand_lighting ? "car" : "fallback"));
+            if (target == LeftEye && hand_lighting) {
+                const auto& light = *hand_lighting;
+                dbg(std::format("Hand lighting: ambient=({:.3f}, {:.3f}, {:.3f}), diffuse=({:.3f}, {:.3f}, {:.3f})",
+                    light.ambient.r, light.ambient.g, light.ambient.b, light.diffuse.r, light.diffuse.g, light.diffuse.b));
+            }
             if (bound_target)
                 bound_target->Release();
             if (bound_depth)

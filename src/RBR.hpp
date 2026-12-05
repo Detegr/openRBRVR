@@ -33,6 +33,7 @@ namespace rbr {
     bool is_car_texture(IDirect3DBaseTexture9* tex);
     bool is_rendering_wet_windscreen();
     bool is_rendering_cube_map();
+    bool is_rendering_car();
     bool is_rendering_car_shadow();
 
     void change_camera(void* p, uint32_t cameraType);
@@ -42,7 +43,7 @@ namespace rbr {
     // Hookable functions
     void __fastcall render(void* p);
     uint32_t __stdcall load_texture(void* p, const char* texName, uint32_t a, uint32_t b, uint32_t c, uint32_t d, uint32_t e, uint32_t f, uint32_t g, uint32_t h, uint32_t i, uint32_t j, uint32_t k, IDirect3DTexture9** ppTexture);
-    void __stdcall render_car(void* a, void* b);
+    void __stdcall render_car(void* car, uint32_t mode);
     void __fastcall render_particles(void* This);
     void __fastcall render_particles_2(void* This);
     void __fastcall render_particles_3(void* This);

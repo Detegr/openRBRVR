@@ -2,6 +2,7 @@
 
 #include "HandTracking.hpp"
 #include "Util.hpp"
+#include <optional>
 #include <span>
 #include <vector>
 
@@ -14,12 +15,21 @@ static_assert(sizeof(HandVertex) == 6 * sizeof(float)); // XYZ | DIFFUSE | TEX1
 
 struct HandMesh {
     std::vector<HandVertex> vertices;
+    std::vector<glm::vec3> normals;
     std::vector<uint16_t> indices;
     void clear()
     {
         vertices.clear();
+        normals.clear();
         indices.clear();
     }
+};
+
+struct HandLighting {
+    glm::vec3 direction_to_light;
+    glm::vec3 ambient;
+    glm::vec3 diffuse;
+    float diffuse_floor;
 };
 
 // Offline-converted Valve model data. Joint indices use XrHandJointEXT order;
@@ -49,6 +59,7 @@ struct HandTextureData {
 };
 const HandTextureData& hand_texture_data();
 
-// Appends opaque, shaded triangles in the same right-handed, metre-based
+// Appends opaque triangles in the same right-handed, metre-based
 // reference space as the OpenXR views. No game camera or wheel anchoring.
 void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& mesh);
+void shade_hand_mesh(HandMesh& mesh, const std::optional<HandLighting>& lighting);

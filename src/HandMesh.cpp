@@ -26,8 +26,8 @@ void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& 
 
     const auto base = static_cast<uint16_t>(mesh.vertices.size());
     mesh.vertices.reserve(mesh.vertices.size() + model.vertices.size());
+    mesh.normals.reserve(mesh.normals.size() + model.vertices.size());
     mesh.indices.reserve(mesh.indices.size() + model.indices.size());
-    const auto light_direction = glm::normalize(glm::vec3(-0.3f, 0.8f, 0.5f));
     for (const auto& source : model.vertices) {
         const glm::vec4 bind_position(source.position[0], source.position[1], source.position[2], 1.0f);
         const glm::vec4 bind_normal(source.normal[0], source.normal[1], source.normal[2], 0.0f);
@@ -41,12 +41,28 @@ void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& 
             }
         }
         const float length = glm::dot(glm::vec3(normal), glm::vec3(normal));
-        const auto unit_normal = length > 0.000001f ? glm::vec3(normal) / std::sqrt(length) : glm::vec3(0, 1, 0);
-        const float light = 0.70f + 0.30f * std::max(0.0f, glm::dot(unit_normal, light_direction));
-        const auto shade = static_cast<int>(255 * light);
-        mesh.vertices.push_back({ glm::vec3(position), D3DCOLOR_XRGB(shade, shade, shade), { source.uv[0], source.uv[1] } });
+        mesh.normals.push_back(length > 0.000001f ? glm::vec3(normal) / std::sqrt(length) : glm::vec3(0, 1, 0));
+        mesh.vertices.push_back({ glm::vec3(position), 0, { source.uv[0], source.uv[1] } });
     }
     for (const auto index : model.indices) {
         mesh.indices.push_back(base + index);
+    }
+}
+
+void shade_hand_mesh(HandMesh& mesh, const std::optional<HandLighting>& lighting)
+{
+    // Fall back to values of the original implementation
+    static const HandLighting fallback {
+        .direction_to_light = glm::normalize(glm::vec3(-0.3f, 0.8f, 0.5f)),
+        .ambient = glm::vec3(0.70f),
+        .diffuse = glm::vec3(0.30f),
+        .diffuse_floor = 0.0f,
+    };
+
+    const auto& light = lighting ? *lighting : fallback;
+    for (size_t i = 0; i < mesh.vertices.size(); ++i) {
+        const auto diffuse = light.diffuse * std::max(light.diffuse_floor, glm::dot(mesh.normals[i], light.direction_to_light));
+        const auto rgb = glm::ivec3(255.0f * glm::clamp(light.ambient + diffuse, 0.0f, 1.0f));
+        mesh.vertices[i].color = D3DCOLOR_XRGB(rgb.r, rgb.g, rgb.b);
     }
 }
