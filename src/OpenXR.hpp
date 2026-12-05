@@ -67,7 +67,8 @@ private:
     // Shared 2D render targets (GameMenu, Overlay)
     std::array<ID3D11Texture2D*, shared_render_target_count> overlay_textures { };
     std::array<HANDLE, shared_render_target_count> overlay_handles { };
-    bool overlay_prepared = false;
+    const bool menu_composition_layer;
+    std::optional<RenderTarget> prepared_overlay_target;
 
     PFN_xrConvertWin32PerformanceCounterToTimeKHR xr_convert_win32_performance_counter_to_time;
 
@@ -82,7 +83,8 @@ private:
 
     GpuTimer gpu_timer;
 
-    XrSwapchainImageD3D11KHR& acquire_swapchain_image(size_t idx);
+    XrSwapchainImageD3D11KHR& acquire_swapchain_image(RenderTarget tgt);
+    ID3D11Texture2D* acquire_overlay_image_texture();
     size_t overlay_swapchain_index() const { return swapchains.size() - 1; }
     std::optional<XrViewState> update_views();
     bool update_poses();
@@ -125,6 +127,7 @@ public:
     std::string get_hand_tracking_status() const override { return hand_tracking.status(); }
     FrameTimingInfo get_frame_timing() override;
     VRRuntime get_runtime_type() const override { return OPENXR; }
+    bool uses_menu_composition_layer() const override { return menu_composition_layer; }
 
     constexpr XrInstance get_instance() const { return instance; }
     constexpr XrSystemId get_system_id() const { return system_id; }

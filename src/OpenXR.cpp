@@ -293,6 +293,7 @@ static void handle_registry()
 OpenXR::OpenXR()
     : session()
     , reset_view_requested(false)
+    , menu_composition_layer(g::cfg.openxr_menu_composition_layer)
 {
     XrApplicationInfo appInfo = {
         .applicationName = "openRBRVR",
@@ -623,8 +624,8 @@ void OpenXR::init(IDirect3DDevice9* dev, IDirect3DExtensions9** vrdev, uint32_t 
     };
 
     // Allocate a single set of swapchains that is large enough for every render context
-    swapchains.resize(view_count + 1);
-    swapchain_images.resize(view_count + 1);
+    swapchains.resize(view_count + (menu_composition_layer ? 1 : 0));
+    swapchain_images.resize(swapchains.size());
 
     const auto create_swapchain = [&](size_t idx, uint32_t width, uint32_t height) {
         XrSwapchainCreateInfo swapchain_create_info = {
@@ -672,13 +673,15 @@ void OpenXR::init(IDirect3DDevice9* dev, IDirect3DExtensions9** vrdev, uint32_t 
         create_swapchain(i, max_width, max_height);
     }
 
-    // The last swapchain is used for the 2D overlay layer
-    create_swapchain(view_count, companion_window_width, companion_window_height);
-
-    for (size_t i = 0; i < shared_render_target_count; ++i) {
-        init_d3d11_shared_texture(companion_window_width, companion_window_height, swapchain_format, &overlay_textures[i], &overlay_handles[i]);
+    if (menu_composition_layer) {
+        create_swapchain(overlay_swapchain_index(), companion_window_width, companion_window_height);
+        for (size_t i = 0; i < shared_render_target_count; ++i) {
+            init_d3d11_shared_texture(companion_window_width, companion_window_height, swapchain_format, &overlay_textures[i], &overlay_handles[i]);
+        }
     }
-    init_common_surfaces(dev, companion_window_width, companion_window_height, &overlay_handles[0], &overlay_handles[1]);
+    init_common_surfaces(dev, companion_window_width, companion_window_height,
+        menu_composition_layer ? &overlay_handles[shared_render_target_index(GameMenu)] : nullptr,
+        menu_composition_layer ? &overlay_handles[shared_render_target_index(Overlay)] : nullptr);
 
     for (const auto& gfx : g::cfg.gfx) {
         OpenXRRenderContext* xr_ctx = new OpenXRRenderContext(view_count);
@@ -981,7 +984,7 @@ void OpenXR::update_hand_poses()
     }
 }
 
-XrSwapchainImageD3D11KHR& OpenXR::acquire_swapchain_image(size_t i)
+XrSwapchainImageD3D11KHR& OpenXR::acquire_swapchain_image(RenderTarget tgt)
 {
     XrSwapchainImageAcquireInfo acquire_info = {
         .type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO,
@@ -989,11 +992,11 @@ XrSwapchainImageD3D11KHR& OpenXR::acquire_swapchain_image(size_t i)
     };
 
     uint32_t idx;
-    if (auto err = xrAcquireSwapchainImage(swapchains[i], &acquire_info, &idx); err != XR_SUCCESS) {
+    if (auto err = xrAcquireSwapchainImage(swapchains[tgt], &acquire_info, &idx); err != XR_SUCCESS) {
         dbg(std::format("Could not acquire swapchain image: {}", XrResultToString(instance, err)));
     }
 
-    return swapchain_images[i][idx];
+    return swapchain_images[tgt][idx];
 }
 
 static void resolve_msaa(IDirect3DDevice9* dev, RenderContext* ctx, RenderTarget tgt)
@@ -1027,6 +1030,7 @@ static void copy_multiview_surfaces(RenderContext* ctx, RenderTarget left, Rende
 
 void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
 {
+    prepared_overlay_target.reset();
     const auto msaa_enabled = current_render_context->msaa != D3DMULTISAMPLE_NONE;
     const auto peripheral_msaa_enabled = g::cfg.quad_view_rendering && g::cfg.peripheral_msaa != D3DMULTISAMPLE_NONE;
     if (dx::multiview_rendering_enabled()) {
@@ -1053,11 +1057,6 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
         focus_left = acquire_swapchain_image(FocusLeft);
         focus_right = acquire_swapchain_image(FocusRight);
     }
-
-    const auto overlay_index = overlay_swapchain_index();
-    const auto overlay_target = g::current_2d_render_target;
-    overlay_prepared = false;
-    XrSwapchainImageD3D11KHR overlay { };
 
     XrSwapchainImageWaitInfo info = {
         .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
@@ -1090,21 +1089,6 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
         }
     }
 
-    if (overlay_target) {
-        overlay = acquire_swapchain_image(overlay_index);
-        if (auto res = xrWaitSwapchainImage(swapchains[overlay_index], &info); res != XR_SUCCESS) {
-            dbg(std::format("xrWaitSwapchainImage (overlay): {}", XrResultToString(instance, res)));
-            xrReleaseSwapchainImage(swapchains[LeftEye], &release_info);
-            xrReleaseSwapchainImage(swapchains[RightEye], &release_info);
-            if (g::cfg.quad_view_rendering) {
-                xrReleaseSwapchainImage(swapchains[FocusLeft], &release_info);
-                xrReleaseSwapchainImage(swapchains[FocusRight], &release_info);
-            }
-        } else {
-            overlay_prepared = true;
-        }
-    }
-
     synchronize_graphics_apis();
 
     // Copy shared textures to the top-left corner of the OpenXR textures.
@@ -1117,8 +1101,10 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
         g::d3d11_ctx->CopySubresourceRegion(focus_right.texture, 0, 0, 0, 0, xr_context()->shared_textures[FocusRight], 0, nullptr);
     }
 
-    if (overlay_prepared && overlay_target) {
-        g::d3d11_ctx->CopySubresourceRegion(overlay.texture, 0, 0, 0, 0, overlay_textures[shared_render_target_index(*overlay_target)], 0, nullptr);
+    const auto overlay_target = g::current_2d_render_target;
+    auto* overlay_image = menu_composition_layer && overlay_target ? acquire_overlay_image_texture() : nullptr;
+    if (overlay_image) {
+        g::d3d11_ctx->CopySubresourceRegion(overlay_image, 0, 0, 0, 0, overlay_textures[shared_render_target_index(*overlay_target)], 0, nullptr);
     }
 
     // Make sure D3D11 side of work is done before displaying the textures to the HMD
@@ -1132,11 +1118,38 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
     xrReleaseSwapchainImage(swapchains[LeftEye], &release_info);
     xrReleaseSwapchainImage(swapchains[RightEye], &release_info);
 
-    if (overlay_prepared) {
-        xrReleaseSwapchainImage(swapchains[overlay_index], &release_info);
+    if (overlay_image) {
+        if (auto res = xrReleaseSwapchainImage(swapchains[overlay_swapchain_index()], &release_info); res != XR_SUCCESS) {
+            dbg(std::format("xrReleaseSwapchainImage (overlay): {}", XrResultToString(instance, res)));
+        } else {
+            prepared_overlay_target = overlay_target;
+        }
     }
 
     gpu_timer.end();
+}
+
+ID3D11Texture2D* OpenXR::acquire_overlay_image_texture()
+{
+    const auto index = overlay_swapchain_index();
+    const auto swapchain = swapchains[index];
+    const XrSwapchainImageAcquireInfo acquire_info = { .type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
+    uint32_t image_index;
+    if (auto res = xrAcquireSwapchainImage(swapchain, &acquire_info, &image_index); res != XR_SUCCESS) {
+        dbg(std::format("xrAcquireSwapchainImage (overlay): {}", XrResultToString(instance, res)));
+        return nullptr;
+    }
+
+    const XrSwapchainImageWaitInfo wait_info = {
+        .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
+        .timeout = XR_INFINITE_DURATION,
+    };
+    if (auto res = xrWaitSwapchainImage(swapchain, &wait_info); res != XR_SUCCESS) {
+        dbg(std::format("xrWaitSwapchainImage (overlay): {}", XrResultToString(instance, res)));
+        return nullptr;
+    }
+
+    return swapchain_images[index][image_index].texture;
 }
 
 void OpenXR::synchronize_graphics_apis(bool wait_for_cpu)
@@ -1186,38 +1199,27 @@ void OpenXR::submit_frames_to_hmd(IDirect3DDevice9* dev)
         .views = xr_context()->projection_views.data(),
     };
 
-    const auto overlay_target = g::current_2d_render_target;
-    const bool menu_overlay = overlay_target == GameMenu;
-
-    XrCompositionLayerQuad overlay_layer = {
-        .type = XR_TYPE_COMPOSITION_LAYER_QUAD,
-        .next = nullptr,
-        .layerFlags = menu_overlay
-            ? XrCompositionLayerFlags { 0 }
-            : XrCompositionLayerFlags { XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT },
-        .space = space,
-        .eyeVisibility = XR_EYE_VISIBILITY_BOTH,
-        .subImage = {
-            .swapchain = swapchains[overlay_swapchain_index()],
-            .imageRect = {
-                .offset = { 0, 0 },
-                .extent = {
-                    .width = static_cast<int32_t>(companion_window_width),
-                    .height = static_cast<int32_t>(companion_window_height),
+    XrCompositionLayerQuad overlay_layer {};
+    if (prepared_overlay_target) {
+        const bool menu_overlay = *prepared_overlay_target == GameMenu;
+        overlay_layer = {
+            .type = XR_TYPE_COMPOSITION_LAYER_QUAD,
+            .layerFlags = menu_overlay
+                ? XrCompositionLayerFlags { 0 }
+                : XrCompositionLayerFlags { XR_COMPOSITION_LAYER_BLEND_TEXTURE_SOURCE_ALPHA_BIT | XR_COMPOSITION_LAYER_UNPREMULTIPLIED_ALPHA_BIT },
+            .space = space,
+            .eyeVisibility = XR_EYE_VISIBILITY_BOTH,
+            .subImage = {
+                .swapchain = swapchains[overlay_swapchain_index()],
+                .imageRect = {
+                    .extent = {
+                        .width = static_cast<int32_t>(companion_window_width),
+                        .height = static_cast<int32_t>(companion_window_height),
+                    },
                 },
             },
-            .imageArrayIndex = 0,
-        },
-        .pose = {
-            .orientation = { 0.0f, 0.0f, 0.0f, 1.0f },
-            .position = { 0.0f, 0.0f, 0.0f },
-        },
-        .size = { 0.0f, 0.0f },
-    };
+        };
 
-    const bool overlay_visible = overlay_prepared && overlay_target.has_value();
-
-    if (overlay_visible) {
         const auto translation = menu_overlay
             ? glm::vec3 { 0.0f, -0.1f, g::cfg.menu_size - 0.65f }
             : g::cfg.overlay_translation;
@@ -1247,7 +1249,7 @@ void OpenXR::submit_frames_to_hmd(IDirect3DDevice9* dev)
         .type = XR_TYPE_FRAME_END_INFO,
         .displayTime = frame_state.predictedDisplayTime + (g::cfg.experimental.adjust_displaytime_ms * ns_in_ms),
         .environmentBlendMode = XR_ENVIRONMENT_BLEND_MODE_OPAQUE,
-        .layerCount = static_cast<uint32_t>(overlay_visible ? 2 : 1),
+        .layerCount = prepared_overlay_target ? 2u : 1u,
         .layers = layers,
     };
 

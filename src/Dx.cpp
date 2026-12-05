@@ -290,7 +290,7 @@ namespace dx {
         const auto& texture = g::vr->get_texture(render_target_2d);
 
         const auto render_2d = [&](RenderTarget render_target_3d) {
-            if (g::vr->get_runtime_type() == OPENXR) {
+            if (g::vr->uses_menu_composition_layer()) {
                 // The 2D content is displayed with an OpenXR composition layer,
                 // nothing to be rendered here.
                 return;
@@ -374,7 +374,7 @@ namespace dx {
                 render_companion_window_from_render_target(g::d3d_dev, g::vr, (rbr::is_rendering_3d() && rbr::get_game_mode() != GameMode::MainMenu) ? companion_eye : GameMenu);
             }
 
-            if (g::vr->get_runtime_type() == OPENXR && g::current_2d_render_target == Overlay) {
+            if (g::vr->uses_menu_composition_layer() && g::current_2d_render_target == Overlay) {
                 const bool desktop_window_off = g::cfg.companion_mode == CompanionMode::Off && game_mode == GameMode::Driving;
                 const bool already_rendered = g::cfg.companion_mode == CompanionMode::Static
                     && (game_mode == GameMode::Driving || game_mode == GameMode::Pause);

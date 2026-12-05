@@ -115,6 +115,7 @@ struct Config {
     D3DMULTISAMPLE_TYPE peripheral_msaa = D3DMULTISAMPLE_NONE;
     bool openxr_motion_compensation = false; // OpenXR-MotionCompensation support https://github.com/BuzzteeBear/OpenXR-MotionCompensation
     bool openxr_hand_tracking = false;
+    bool openxr_menu_composition_layer = true;
     bool render_particles = true;
     bool always_render_particles_in_replay = false;
     int64_t prediction_dampening = 0;
@@ -162,6 +163,7 @@ struct Config {
         peripheral_msaa = rhs.peripheral_msaa;
         openxr_motion_compensation = rhs.openxr_motion_compensation;
         openxr_hand_tracking = rhs.openxr_hand_tracking;
+        openxr_menu_composition_layer = rhs.openxr_menu_composition_layer;
         render_particles = rhs.render_particles;
         always_render_particles_in_replay = rhs.always_render_particles_in_replay;
         prediction_dampening = rhs.prediction_dampening;
@@ -205,6 +207,7 @@ struct Config {
             && peripheral_msaa == rhs.peripheral_msaa
             && openxr_motion_compensation == rhs.openxr_motion_compensation
             && openxr_hand_tracking == rhs.openxr_hand_tracking
+            && openxr_menu_composition_layer == rhs.openxr_menu_composition_layer
             && render_particles == rhs.render_particles
             && always_render_particles_in_replay == rhs.always_render_particles_in_replay
             && prediction_dampening == rhs.prediction_dampening
@@ -296,6 +299,7 @@ struct Config {
         openxr.insert("peripheralAntiAliasing", peripheral_msaa);
         openxr.insert("motionCompensation", openxr_motion_compensation);
         openxr.insert("handTracking", openxr_hand_tracking);
+        openxr.insert("menuCompositionLayer", openxr_menu_composition_layer);
         openxr.insert("predictionDampening", prediction_dampening);
         if (!enable_xr_api_path_modification) {
             openxr.insert("xrApiPathModification", false);
@@ -382,6 +386,7 @@ struct Config {
             cfg.peripheral_msaa = static_cast<D3DMULTISAMPLE_TYPE>(oxrnode["peripheralAntiAliasing"].value_or(0));
             cfg.openxr_motion_compensation = oxrnode["motionCompensation"].value_or(false);
             cfg.openxr_hand_tracking = oxrnode["handTracking"].value_or(false);
+            cfg.openxr_menu_composition_layer = oxrnode["menuCompositionLayer"].value_or(true);
             cfg.prediction_dampening = oxrnode["predictionDampening"].value_or(0);
             cfg.prediction_dampening = std::clamp(cfg.prediction_dampening, 0LL, 100LL);
             cfg.enable_xr_api_path_modification = oxrnode["xrApiPathModification"].value_or(true);

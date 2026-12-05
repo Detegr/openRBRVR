@@ -207,6 +207,7 @@ public:
 
     virtual void reset_view() = 0;
     virtual VRRuntime get_runtime_type() const = 0;
+    virtual bool uses_menu_composition_layer() const { return false; }
     virtual void set_render_context(const std::string& name);
     virtual void projection_changed(const M4& proj) { }
 };

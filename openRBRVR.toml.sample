@@ -26,6 +26,8 @@ runtime = 'steamvr'
 
 [OpenXR]
 handTracking = false
+# Set to false to draw menus and overlays into the eye views. Restart the game to apply.
+menuCompositionLayer = true
 motionCompensation = false
 peripheralAntiAliasing = 0
 predictionDampening = 0
