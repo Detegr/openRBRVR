@@ -933,7 +933,7 @@ bool OpenXR::set_interaction_profile_bindings()
     return true;
 }
 
-void OpenXR::update_hand_poses()
+void OpenXR::update_motion_compensation_input()
 {
     XrEventDataBuffer eventData = {
         .type = XR_TYPE_EVENT_DATA_BUFFER,
@@ -1324,7 +1324,7 @@ bool OpenXR::update_vr_poses()
     hand_lighting.reset();
     hand_mesh_shaded = false;
     if (g::cfg.openxr_motion_compensation) {
-        update_hand_poses();
+        update_motion_compensation_input();
     }
 
     frame_state = {

@@ -101,7 +101,7 @@ private:
     std::optional<std::string> init_motion_compensation_support();
     bool set_interaction_profile_bindings();
     std::vector<XrInteractionProfileSuggestedBinding> get_supported_interaction_profiles(const std::array<XrActionSuggestedBinding, 2>& bindings);
-    void update_hand_poses();
+    void update_motion_compensation_input();
     void update_hands(bool valid_views);
     void log_hand_draw_error(RenderTarget target, const char* operation, HRESULT result);
 
