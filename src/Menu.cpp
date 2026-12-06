@@ -402,20 +402,28 @@ static class Menu companion_menu = { "openRBRVR desktop window settings", {
 }};
 
 constexpr auto world_scale_step = 1;
+static void toggle_hand_tracking()
+{
+    Toggle(g::cfg.openxr_hand_tracking);
+    g::force_show_tracked_hands = g::cfg.openxr_hand_tracking;
+}
+
 static class Menu openxr_menu = { "openRBRVR OpenXR settings", {
   { .text = [] { return std::format("Use hand tracking: {}{}", g::cfg.openxr_hand_tracking ? "ON" : "OFF",
         g::vr && g::vr->get_runtime_type() == OPENXR && !g::vr->supports_hand_tracking() ? " (UNAVAILABLE)" : ""); },
     .long_text = { "Show hand models when driving in a cockpit view." },
     .menu_color = IRBRGame::EMenuColors::MENU_TEXT,
     .position = Menu::menu_items_start_pos,
-    .left_action = [] { Toggle(g::cfg.openxr_hand_tracking); },
-    .right_action = [] { Toggle(g::cfg.openxr_hand_tracking); },
-    .select_action = [] { Toggle(g::cfg.openxr_hand_tracking); },
+    .left_action = toggle_hand_tracking,
+    .right_action = toggle_hand_tracking,
+    .select_action = toggle_hand_tracking,
+    .focus_in_action = [] { g::force_show_tracked_hands = g::cfg.openxr_hand_tracking; },
+    .focus_out_action = [] { g::force_show_tracked_hands = false; },
   },
-  { .text = [] { return std::format("Hand input: {}", g::vr ? g::vr->get_hand_tracking_status() : "VR not initialized"); },
-    .long_text = { "Live hand status reported by the PC OpenXR runtime.",
-        "Inactive: the runtime is not sending active hand joints.",
-        "Tracked: joints are arriving; hands draw during cockpit driving." },
+  { .text = [] { return std::format("Tracking status: {}", g::vr ? g::vr->get_hand_tracking_status() : ""); },
+    .long_text = { "Hand tracking status.", },
+    .focus_in_action = [] { g::force_show_tracked_hands = g::cfg.openxr_hand_tracking; },
+    .focus_out_action = [] { g::force_show_tracked_hands = false; },
     .visible = [] { return g::cfg.openxr_hand_tracking; },
   },
   { .text = [] { return std::format("Menu composition layer: {}{}", g::cfg.openxr_menu_composition_layer ? "ON" : "OFF",
@@ -490,6 +498,31 @@ static constexpr auto menus = std::to_array<class Menu*>({
 });
 
 Menu* g::menu = menus[0];
+
+static const MenuEntry* drawn_menu_entry;
+
+void set_drawn_menu_entry(const MenuEntry* entry)
+{
+    drawn_menu_entry = entry;
+}
+
+void update_menu_focus()
+{
+    static const MenuEntry* focused_entry;
+    const auto* entry = drawn_menu_entry;
+    drawn_menu_entry = nullptr;
+    if (entry == focused_entry) {
+        return;
+    }
+
+    if (focused_entry && focused_entry->focus_out_action) {
+        (*focused_entry->focus_out_action)();
+    }
+    focused_entry = entry;
+    if (focused_entry && focused_entry->focus_in_action) {
+        (*focused_entry->focus_in_action)();
+    }
+}
 
 void select_menu(size_t menuIdx)
 {

@@ -1370,7 +1370,7 @@ bool OpenXR::update_vr_poses()
         dbg(std::format("xrBeginFrame: {}", XrResultToString(instance, res)));
     }
 
-    update_visual_hands(update_poses());
+    update_hands(update_poses());
     gpu_timer.begin();
 
     return true;
@@ -1414,11 +1414,21 @@ bool OpenXR::update_poses()
     return (vs.viewStateFlags & valid) == valid;
 }
 
-void OpenXR::update_visual_hands(bool valid_views)
+static bool should_render_hands()
+{
+    if (!g::cfg.openxr_hand_tracking) {
+        return false;
+    }
+
+    return g::force_show_tracked_hands
+        || (rbr::get_game_mode() == rbr::GameMode::Driving
+            && rbr::is_using_cockpit_camera() && rbr::is_rendering_3d());
+}
+
+void OpenXR::update_hands(bool valid_views)
 {
     hand_tracking.update(session, space, frame_state.predictedDisplayTime);
-    const bool eligible = valid_views && rbr::get_game_mode() == rbr::GameMode::Driving
-        && rbr::is_using_cockpit_camera() && rbr::is_rendering_3d();
+    const bool eligible = valid_views && should_render_hands();
 
     if (eligible) {
         const auto& hands = hand_tracking.hands();
@@ -1504,8 +1514,7 @@ static HRESULT set_hand_transform(IDirect3DDevice9* dev, D3DTRANSFORMSTATETYPE s
 
 void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
 {
-    if (!g::cfg.openxr_hand_tracking || hand_mesh.indices.empty() || target > FocusRight
-        || rbr::get_game_mode() != rbr::GameMode::Driving || !rbr::is_using_cockpit_camera()) {
+    if (!should_render_hands() || hand_mesh.indices.empty() || target > FocusRight) {
         return;
     }
 

@@ -2,6 +2,7 @@
 #include "DummyVR.hpp"
 #include "Globals.hpp"
 #include "IPlugin.h"
+#include "Menu.hpp"
 #include "OpenVR.hpp"
 #include "OpenXR.hpp"
 #include "RBR.hpp"
@@ -341,6 +342,7 @@ namespace dx {
 
     HRESULT __stdcall Present(IDirect3DDevice9* This, const RECT* pSourceRect, const RECT* pDestRect, HWND hDestWindowOverride, const RGNDATA* pDirtyRegion)
     {
+        update_menu_focus();
         if (g::vr && !g::vr_error) [[likely]] {
             if (g::current_2d_render_target) {
                 if (g::draw_overlay_border) {

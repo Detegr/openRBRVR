@@ -172,6 +172,8 @@ void openRBRVR::DrawFrontEndPage()
     game->WriteText(65.0f, 49.0f, g::menu->heading());
 
     const auto& entries = g::menu->entries();
+    const auto* selected_entry = isLicenseMenu ? nullptr : &entries[g::menu->entry_idx];
+    set_drawn_menu_entry(selected_entry);
     DrawMenuEntries(entries, g::menu->row_height());
 
     game->SetFont(IRBRGame::EFonts::FONT_BIG);

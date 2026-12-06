@@ -26,6 +26,7 @@ namespace g {
     bool reverse_z;
     std::string dxvk_version = "Unknown";
     int target_fps;
+    bool force_show_tracked_hands = false;
 
     namespace hooks {
         // DirectX functions

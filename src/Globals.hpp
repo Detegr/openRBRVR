@@ -106,6 +106,9 @@ namespace g {
     // Int for the target HMD framerate
     extern int target_fps;
 
+    // Force tracked hands to be always shown
+    extern bool force_show_tracked_hands;
+
     // Hooks to DirectX and RBR functions
     namespace hooks {
         // DirectX functions

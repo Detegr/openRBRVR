@@ -20,8 +20,13 @@ struct MenuEntry {
     std::optional<MenuFn> left_action;
     std::optional<MenuFn> right_action;
     std::optional<MenuFn> select_action;
+    std::optional<MenuFn> focus_in_action;
+    std::optional<MenuFn> focus_out_action;
     std::optional<std::function<bool()>> visible;
 };
+
+void set_drawn_menu_entry(const MenuEntry* entry);
+void update_menu_focus();
 
 class Menu {
 protected:
