@@ -405,9 +405,7 @@ constexpr auto world_scale_step = 1;
 static class Menu openxr_menu = { "openRBRVR OpenXR settings", {
   { .text = [] { return std::format("Use hand tracking: {}{}", g::cfg.openxr_hand_tracking ? "ON" : "OFF",
         g::vr && g::vr->get_runtime_type() == OPENXR && !g::vr->supports_hand_tracking() ? " (UNAVAILABLE)" : ""); },
-    .long_text = { "Show hand models when driving in a cockpit view.",
-        "Requires positional head tracking (disabled in 3DoF mode).",
-    },
+    .long_text = { "Show hand models when driving in a cockpit view." },
     .menu_color = IRBRGame::EMenuColors::MENU_TEXT,
     .position = Menu::menu_items_start_pos,
     .left_action = [] { Toggle(g::cfg.openxr_hand_tracking); },

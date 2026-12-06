@@ -1,4 +1,5 @@
 #include "HandTracking.hpp"
+#include "Globals.hpp"
 #include "Util.hpp"
 #include <algorithm>
 #include <cmath>
@@ -161,7 +162,8 @@ void HandTracking::update(XrSession session, XrSpace reference_space, XrTime tim
     }
     const auto& rq = reference.pose.orientation;
     const auto reference_rotation = glm::normalize(glm::quat(rq.w, rq.x, rq.y, rq.z));
-    const glm::vec3 reference_position(reference.pose.position.x, reference.pose.position.y, reference.pose.position.z);
+    const auto& p = reference.pose.position;
+    const auto reference_position = g::cfg.threedof ? glm::vec3(0.0f) : glm::vec3(p.x, p.y, p.z);
     const XrHandJointsLocateInfoEXT info { XR_TYPE_HAND_JOINTS_LOCATE_INFO_EXT, nullptr, view_space, time };
     for (auto& hand : hand_states) {
         XrHandTrackingDataSourceStateEXT source { XR_TYPE_HAND_TRACKING_DATA_SOURCE_STATE_EXT };
