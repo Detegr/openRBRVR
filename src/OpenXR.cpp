@@ -1,6 +1,5 @@
 #include "OpenXR.hpp"
 #include "Config.hpp"
-#include "D3DSceneScope.hpp"
 #include "Dx.hpp"
 #include "Globals.hpp"
 #include "HandTexture.hpp"
@@ -338,12 +337,12 @@ OpenXR::OpenXR()
         return std::ranges::any_of(available_extensions, [name](const auto& ext) { return std::string_view(ext.extensionName) == name; });
     };
     bool hand_extension_enabled = has_extension(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
-    bool hand_data_source_enabled = hand_extension_enabled && has_extension(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
+    bool hand_data_source_extension_enabled = hand_extension_enabled && has_extension(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
     // Enable available hand extensions even when the setting is off, so the
     // cockpit visuals can be toggled without rebuilding the OpenXR instance.
     if (hand_extension_enabled)
         extensions.push_back(XR_EXT_HAND_TRACKING_EXTENSION_NAME);
-    if (hand_data_source_enabled)
+    if (hand_data_source_extension_enabled)
         extensions.push_back(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
 
     if (auto ext = std::ranges::find_if(available_extensions, [](const XrExtensionProperties& p) {
@@ -420,7 +419,7 @@ OpenXR::OpenXR()
         std::erase_if(extensions, [](const char* name) {
             return std::string_view(name) == XR_EXT_HAND_TRACKING_EXTENSION_NAME || std::string_view(name) == XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME;
         });
-        hand_extension_enabled = hand_data_source_enabled = false;
+        hand_extension_enabled = hand_data_source_extension_enabled = false;
         instanceInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
         instanceInfo.enabledExtensionNames = extensions.data();
         instance_result = xrCreateInstance(&instanceInfo, &instance);
@@ -448,7 +447,9 @@ OpenXR::OpenXR()
         throw std::runtime_error(std::format("Failed to initialize OpenXR: xrGetSystem {}", OpenXR::XrResultToString(instance, err)));
     }
 
-    hand_tracking.initialize(instance, system_id, hand_extension_enabled, hand_data_source_enabled);
+    if (hand_extension_enabled) {
+        hand_tracking.initialize(instance, system_id, hand_data_source_extension_enabled);
+    }
 
     try {
         xr_convert_win32_performance_counter_to_time = get_extension<PFN_xrConvertWin32PerformanceCounterToTimeKHR>(instance, "xrConvertWin32PerformanceCounterToTimeKHR");
@@ -1397,8 +1398,8 @@ bool OpenXR::update_poses()
     hand_view_flags = vs.viewStateFlags;
     get_projection_matrix(vs);
     const auto view_count = xr_context()->views.size();
+    constexpr auto valid = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
     for (size_t i = 0; i < view_count; ++i) {
-        constexpr auto valid = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
         if (vs.viewStateFlags & valid) {
             hmd_pose[i] = glm::inverse(xr_pose_to_m4(xr_context()->views[i].pose));
             if (g::cfg.threedof) {
@@ -1409,27 +1410,23 @@ bool OpenXR::update_poses()
             return false;
         }
     }
-    // Keep the existing head-pose fallback above; hand rendering needs a fully
-    // valid view so stale/invalid head translation never places visible hands.
-    constexpr auto valid = XR_VIEW_STATE_POSITION_VALID_BIT | XR_VIEW_STATE_ORIENTATION_VALID_BIT;
+    // Hands need both a valid head position and orientation.
     return (vs.viewStateFlags & valid) == valid;
 }
 
 void OpenXR::update_visual_hands(bool valid_views)
 {
-    // The hand tracker converts head-relative joints into this rendering space
-    // through the layer-provided head pose, including any motion compensation.
-    hand_tracking.update(session, space, frame_state.predictedDisplayTime, g::cfg.openxr_hand_tracking);
-    // Live tracked hands have no meaningful pose in replay, external cameras,
-    // menus or 3DoF mode. Do not retain a previous frame's geometry there.
+    hand_tracking.update(session, space, frame_state.predictedDisplayTime);
     const bool eligible = valid_views && rbr::get_game_mode() == rbr::GameMode::Driving
         && rbr::is_using_cockpit_camera() && rbr::is_rendering_3d() && !g::cfg.threedof;
+
     if (eligible) {
         const auto& hands = hand_tracking.hands();
         for (size_t i = 0; i < hands.size(); ++i) {
             append_hand_mesh(hands[i], i == 0 ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT, hand_mesh);
         }
     }
+
     const auto now = std::chrono::steady_clock::now();
     if (g::cfg.openxr_hand_tracking && now - last_hand_frame_log >= std::chrono::seconds(5)) {
         last_hand_frame_log = now;
@@ -1488,6 +1485,23 @@ void OpenXR::capture_hand_lighting(IDirect3DDevice9* dev, const M4& game_view)
     };
 }
 
+void OpenXR::log_hand_draw_error(RenderTarget target, const char* operation, HRESULT result)
+{
+    const auto now = std::chrono::steady_clock::now();
+    if (now - last_hand_draw_log[target] >= std::chrono::seconds(5)) {
+        last_hand_draw_log[target] = now;
+        dbg(std::format("Hand draw failed: {} returned 0x{:08x}; eye={}", operation,
+            static_cast<uint32_t>(result), static_cast<int>(target)));
+    }
+}
+
+static HRESULT set_hand_transform(IDirect3DDevice9* dev, D3DTRANSFORMSTATETYPE state, const M4& matrix)
+{
+    // The hands are already in OpenXR space, so bypass the game's transform hook.
+    const auto value = d3d_from_m4(matrix);
+    return g::hooks::set_transform.call(dev, state, &value);
+}
+
 void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
 {
     if (!g::cfg.openxr_hand_tracking || hand_mesh.indices.empty() || target > FocusRight
@@ -1495,14 +1509,6 @@ void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
         return;
     }
 
-    const auto report_error = [&](const char* operation, HRESULT result) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now - last_hand_draw_log[target] >= std::chrono::seconds(5)) {
-            last_hand_draw_log[target] = now;
-            dbg(std::format("Hand draw failed: {} returned 0x{:08x}; eye={}, vertices={}", operation,
-                static_cast<uint32_t>(result), static_cast<int>(target), hand_mesh.vertices.size()));
-        }
-    };
     if (!glove_texture) {
         const auto now = std::chrono::steady_clock::now();
         if (now - last_glove_texture_attempt < std::chrono::seconds(5)) {
@@ -1510,8 +1516,7 @@ void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
         }
         last_glove_texture_attempt = now;
         const auto& data = hand_texture_data();
-        // Managed textures survive D3D9 device resets and are only allocated
-        // when tracked hands are actually drawable. No external asset files.
+        // A managed texture survives D3D9 device resets.
         auto result = dev->CreateTexture(data.levels[0].width, data.levels[0].height,
             static_cast<UINT>(data.levels.size()), 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &glove_texture, nullptr);
         if (SUCCEEDED(result)) {
@@ -1522,79 +1527,72 @@ void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
                 glove_texture->Release();
                 glove_texture = nullptr;
             }
-            report_error("Create/upload glove texture", result);
+            log_hand_draw_error(target, "Create/upload glove texture", result);
             return;
         }
-        dbg("Valve red glove renderer ready: 3028 vertices / 4899 triangles per hand; 512x512 BC1 texture with 10 mips");
     }
     IDirect3DStateBlock9* saved = nullptr;
     if (const auto result = dev->CreateStateBlock(D3DSBT_ALL, &saved); FAILED(result)) {
-        report_error("CreateStateBlock", result);
+        log_hand_draw_error(target, "CreateStateBlock", result);
         return;
     }
-    D3DSceneScope scene(dev);
-    if (!scene.valid()) {
+    const auto begin_scene = dev->BeginScene();
+    // DXVK returns INVALIDCALL if the game already has a scene open.
+    if (FAILED(begin_scene) && begin_scene != D3DERR_INVALIDCALL) {
         saved->Release();
-        report_error("BeginScene", scene.result());
+        log_hand_draw_error(target, "BeginScene", begin_scene);
         return;
     }
-    const bool borrowed_scene = !scene.owned();
 
-    bool success = true;
     HRESULT first_failure = D3D_OK;
     const char* failed_operation = "Hand draw setup";
     const auto check = [&](HRESULT result, const char* operation = "Hand draw setup") {
-        if (FAILED(result) && success) {
+        if (FAILED(result) && SUCCEEDED(first_failure)) {
             first_failure = result;
             failed_operation = operation;
         }
-        success = SUCCEEDED(result) && success;
-    };
-    const auto transform = [&](D3DTRANSFORMSTATETYPE state, const M4& matrix) {
-        const auto value = d3d_from_m4(matrix);
-        // These coordinates already use OpenXR's reference space. Bypass the
-        // game's transform hooks to avoid another head/camera/horizon transform.
-        check(g::hooks::set_transform.call(dev, state, &value));
-    };
-    const auto state = [&](D3DRENDERSTATETYPE type, DWORD value) {
-        check(dev->SetRenderState(type, value));
     };
 
     check(dev->SetVertexShader(nullptr));
     check(dev->SetPixelShader(nullptr));
     check(dev->SetFVF(D3DFVF_XYZ | D3DFVF_DIFFUSE | D3DFVF_TEX1));
-    transform(D3DTS_WORLD, glm::identity<M4>());
-    transform(D3DTS_VIEW_LEFT, get_pose(target));
-    transform(D3DTS_PROJECTION_LEFT, get_projection(target));
+    check(set_hand_transform(dev, D3DTS_WORLD, glm::identity<M4>()));
+    check(set_hand_transform(dev, D3DTS_VIEW_LEFT, get_pose(target)));
+    check(set_hand_transform(dev, D3DTS_PROJECTION_LEFT, get_projection(target)));
     if (dx::multiview_rendering_enabled()) {
         const auto right = render_target_counterpart(target);
-        transform(D3DTS_VIEW_RIGHT, get_pose(right));
-        transform(D3DTS_PROJECTION_RIGHT, get_projection(right));
+        check(set_hand_transform(dev, D3DTS_VIEW_RIGHT, get_pose(right)));
+        check(set_hand_transform(dev, D3DTS_PROJECTION_RIGHT, get_projection(right)));
     }
 
     const auto [width, height] = get_render_resolution(target);
     const D3DVIEWPORT9 viewport { 0, 0, width, height, 0.0f, 1.0f };
     check(dev->SetViewport(&viewport));
-    state(D3DRS_LIGHTING, FALSE);
-    state(D3DRS_COLORVERTEX, TRUE);
-    state(D3DRS_FOGENABLE, FALSE);
-    state(D3DRS_ALPHABLENDENABLE, FALSE);
-    state(D3DRS_ALPHATESTENABLE, FALSE);
-    state(D3DRS_STENCILENABLE, FALSE);
-    state(D3DRS_SCISSORTESTENABLE, FALSE);
-    state(D3DRS_CLIPPLANEENABLE, 0);
-    state(D3DRS_CULLMODE, D3DCULL_NONE);
-    state(D3DRS_FILLMODE, D3DFILL_SOLID);
-    state(D3DRS_VERTEXBLEND, D3DVBF_DISABLE);
-    state(D3DRS_INDEXEDVERTEXBLENDENABLE, FALSE);
-    state(D3DRS_ZENABLE, D3DZB_TRUE);
-    state(D3DRS_ZWRITEENABLE, TRUE);
-    state(D3DRS_ZFUNC, D3DCMP_LESSEQUAL);
-    state(D3DRS_DEPTHBIAS, 0);
-    state(D3DRS_SLOPESCALEDEPTHBIAS, 0);
-    state(D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA);
-    state(D3DRS_SRGBWRITEENABLE, FALSE);
-    state(D3DRS_WRAP0, 0);
+    static constexpr std::pair<D3DRENDERSTATETYPE, DWORD> render_states[] {
+        { D3DRS_LIGHTING, FALSE },
+        { D3DRS_COLORVERTEX, TRUE },
+        { D3DRS_FOGENABLE, FALSE },
+        { D3DRS_ALPHABLENDENABLE, FALSE },
+        { D3DRS_ALPHATESTENABLE, FALSE },
+        { D3DRS_STENCILENABLE, FALSE },
+        { D3DRS_SCISSORTESTENABLE, FALSE },
+        { D3DRS_CLIPPLANEENABLE, 0 },
+        { D3DRS_CULLMODE, D3DCULL_NONE },
+        { D3DRS_FILLMODE, D3DFILL_SOLID },
+        { D3DRS_VERTEXBLEND, D3DVBF_DISABLE },
+        { D3DRS_INDEXEDVERTEXBLENDENABLE, FALSE },
+        { D3DRS_ZENABLE, D3DZB_TRUE },
+        { D3DRS_ZWRITEENABLE, TRUE },
+        { D3DRS_ZFUNC, D3DCMP_LESSEQUAL },
+        { D3DRS_DEPTHBIAS, 0 },
+        { D3DRS_SLOPESCALEDEPTHBIAS, 0 },
+        { D3DRS_COLORWRITEENABLE, D3DCOLORWRITEENABLE_RED | D3DCOLORWRITEENABLE_GREEN | D3DCOLORWRITEENABLE_BLUE | D3DCOLORWRITEENABLE_ALPHA },
+        { D3DRS_SRGBWRITEENABLE, FALSE },
+        { D3DRS_WRAP0, 0 },
+    };
+    for (const auto& [state, value] : render_states) {
+        check(dev->SetRenderState(state, value));
+    }
     check(dev->SetTexture(0, glove_texture));
     check(dev->SetTextureStageState(0, D3DTSS_COLOROP, D3DTOP_MODULATE));
     check(dev->SetTextureStageState(0, D3DTSS_COLORARG1, D3DTA_TEXTURE));
@@ -1615,7 +1613,7 @@ void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
     check(dev->SetSamplerState(0, D3DSAMP_MAXMIPLEVEL, 0));
     check(dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE));
 
-    if (success) {
+    if (SUCCEEDED(first_failure)) {
         if (!hand_mesh_shaded) {
             shade_hand_mesh(hand_mesh, hand_lighting);
             hand_mesh_shaded = true;
@@ -1625,33 +1623,13 @@ void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
                   hand_mesh.vertices.data(), sizeof(HandVertex)),
             "DrawIndexedPrimitiveUP");
     }
-    check(scene.finish(), "EndScene");
+    if (SUCCEEDED(begin_scene)) {
+        check(dev->EndScene(), "EndScene");
+    }
     check(saved->Apply(), "RestoreState");
     saved->Release();
-    if (!success) {
-        report_error(failed_operation, first_failure);
-    } else {
-        const auto now = std::chrono::steady_clock::now();
-        if (now - last_hand_draw_log[target] >= std::chrono::seconds(5)) {
-            last_hand_draw_log[target] = now;
-            IDirect3DSurface9* bound_target = nullptr;
-            IDirect3DSurface9* bound_depth = nullptr;
-            dev->GetRenderTarget(0, &bound_target);
-            dev->GetDepthStencilSurface(&bound_depth);
-            dbg(std::format("Hand draw OK: eye={}, vertices={}, borrowedScene={}, targetMatches={}, depthMatches={}, viewport={}x{}; model=Valve red gloves, triangles={}, lighting={}",
-                static_cast<int>(target), hand_mesh.vertices.size(), borrowed_scene,
-                bound_target == current_render_context->dx_surface[target], bound_depth == current_render_context->dx_depth_stencil_surface[target],
-                width, height, hand_mesh.indices.size() / 3, hand_lighting ? "car" : "fallback"));
-            if (target == LeftEye && hand_lighting) {
-                const auto& light = *hand_lighting;
-                dbg(std::format("Hand lighting: ambient=({:.3f}, {:.3f}, {:.3f}), diffuse=({:.3f}, {:.3f}, {:.3f})",
-                    light.ambient.r, light.ambient.g, light.ambient.b, light.diffuse.r, light.diffuse.g, light.diffuse.b));
-            }
-            if (bound_target)
-                bound_target->Release();
-            if (bound_depth)
-                bound_depth->Release();
-        }
+    if (FAILED(first_failure)) {
+        log_hand_draw_error(target, failed_operation, first_failure);
     }
 }
 

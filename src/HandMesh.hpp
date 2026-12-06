@@ -32,8 +32,8 @@ struct HandLighting {
     float diffuse_floor;
 };
 
-// Offline-converted Valve model data. Joint indices use XrHandJointEXT order;
-// inverse binds are column-major glTF matrices in OpenXR metres and axes.
+// The Valve meshes use OpenXR joint order and coordinates. Inverse bind
+// matrices are stored in column-major order.
 struct HandModelVertex {
     float position[3];
     float normal[3];
@@ -59,7 +59,6 @@ struct HandTextureData {
 };
 const HandTextureData& hand_texture_data();
 
-// Appends opaque triangles in the same right-handed, metre-based
-// reference space as the OpenXR views. No game camera or wheel anchoring.
+// Append the posed hand in the same reference space as the OpenXR views.
 void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& mesh);
 void shade_hand_mesh(HandMesh& mesh, const std::optional<HandLighting>& lighting);

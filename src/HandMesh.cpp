@@ -8,8 +8,7 @@ void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& 
         return;
     }
     const auto& model = hand_model(side);
-    // Both embedded hands fit in one 16-bit indexed draw. Avoid wrapping if a
-    // caller accidentally appends the same hand repeatedly.
+    // Keep the combined mesh within the 16-bit index limit.
     if (mesh.vertices.size() + model.vertices.size() > UINT16_MAX) {
         return;
     }
@@ -19,8 +18,7 @@ void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& 
         const auto& q = pose.orientation;
         auto transform = glm::mat4_cast(glm::normalize(glm::quat(q.w, q.x, q.y, q.z)));
         transform[3] = { pose.position.x, pose.position.y, pose.position.z, 1.0f };
-        // Located joints are already absolute in the recentered reference space.
-        // Do not multiply by the wrist again or accumulate parent transforms.
+        // Joint poses are already in the rendering reference space.
         skin[i] = transform * glm::make_mat4(model.inverse_bind[i].data());
     }
 

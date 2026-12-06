@@ -103,6 +103,7 @@ private:
     std::vector<XrInteractionProfileSuggestedBinding> get_supported_interaction_profiles(const std::array<XrActionSuggestedBinding, 2>& bindings);
     void update_hand_poses();
     void update_visual_hands(bool valid_views);
+    void log_hand_draw_error(RenderTarget target, const char* operation, HRESULT result);
 
 public:
     OpenXR();

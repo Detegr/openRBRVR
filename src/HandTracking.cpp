@@ -8,17 +8,36 @@ static bool valid_pose(const XrPosef& pose)
     const auto& p = pose.position;
     const auto& q = pose.orientation;
     const float norm = q.x * q.x + q.y * q.y + q.z * q.z + q.w * q.w;
-    return std::isfinite(p.x) && std::isfinite(p.y) && std::isfinite(p.z)
-        && std::isfinite(norm) && norm > 0.5f && norm < 1.5f;
+    for (const auto value : { p.x, p.y, p.z, norm }) {
+        if (!std::isfinite(value)) {
+            return false;
+        }
+    }
+    return norm > 0.5f && norm < 1.5f;
 }
 
-void HandTracking::initialize(XrInstance instance, XrSystemId system, bool extension_enabled, bool data_source_enabled)
+static bool valid_joint(const XrHandJointLocationEXT& joint)
+{
+    constexpr auto valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
+    return (joint.locationFlags & valid) == valid
+        && valid_pose(joint.pose)
+        && joint.radius >= 0.0f && joint.radius < 0.1f;
+}
+
+template <typename Function>
+static bool load_hand_function(XrInstance instance, const char* name, Function& function)
+{
+    PFN_xrVoidFunction address = nullptr;
+    if (XR_FAILED(xrGetInstanceProcAddr(instance, name, &address)) || !address) {
+        return false;
+    }
+    function = reinterpret_cast<Function>(address);
+    return true;
+}
+
+void HandTracking::initialize(XrInstance instance, XrSystemId system, bool data_source_extension_enabled)
 {
     shutdown();
-    if (!extension_enabled) {
-        dbg("Hand tracking unavailable: XR_EXT_hand_tracking not exposed by the runtime");
-        return;
-    }
 
     XrSystemHandTrackingPropertiesEXT hand_properties { XR_TYPE_SYSTEM_HAND_TRACKING_PROPERTIES_EXT };
     XrSystemProperties properties { XR_TYPE_SYSTEM_PROPERTIES, &hand_properties };
@@ -28,18 +47,16 @@ void HandTracking::initialize(XrInstance instance, XrSystemId system, bool exten
         return;
     }
 
-    const auto load = [instance](const char* name, auto& fn) {
-        return XR_SUCCEEDED(xrGetInstanceProcAddr(instance, name, reinterpret_cast<PFN_xrVoidFunction*>(&fn))) && fn;
-    };
-    if (!load("xrCreateHandTrackerEXT", create) || !load("xrDestroyHandTrackerEXT", destroy) || !load("xrLocateHandJointsEXT", locate)
-        || !load("xrCreateReferenceSpace", create_space) || !load("xrDestroySpace", destroy_space) || !load("xrLocateSpace", locate_space)) {
+    if (!load_hand_function(instance, "xrCreateHandTrackerEXT", create)
+        || !load_hand_function(instance, "xrDestroyHandTrackerEXT", destroy)
+        || !load_hand_function(instance, "xrLocateHandJointsEXT", locate)) {
         dbg("Hand tracking unavailable: required extension functions could not be loaded");
         return;
     }
 
     tracking_supported = true;
-    this->data_source_enabled = data_source_enabled;
-    dbg(std::format("Hand tracking supported; data source selection={}", data_source_enabled));
+    use_unobstructed_source = data_source_extension_enabled;
+    dbg(std::format("Hand tracking supported; unobstructed source selection={}", use_unobstructed_source));
 }
 
 void HandTracking::hide()
@@ -57,14 +74,15 @@ void HandTracking::hide()
 void HandTracking::destroy_trackers()
 {
     hide();
+
     for (auto& hand : hand_states) {
         if (hand.tracker && destroy) {
             destroy(hand.tracker);
         }
         hand = { };
     }
-    if (view_space && destroy_space) {
-        destroy_space(view_space);
+    if (view_space) {
+        xrDestroySpace(view_space);
     }
     view_space = XR_NULL_HANDLE;
 }
@@ -74,23 +92,22 @@ void HandTracking::shutdown()
     destroy_trackers();
     tracking_supported = false;
     creation_attempted = false;
-    data_source_enabled = false;
+    use_unobstructed_source = false;
     create = nullptr;
     destroy = nullptr;
     locate = nullptr;
-    create_space = nullptr;
-    destroy_space = nullptr;
-    locate_space = nullptr;
 }
 
-void HandTracking::update(XrSession session, XrSpace reference_space, XrTime time, bool enabled)
+void HandTracking::update(XrSession session, XrSpace reference_space, XrTime time)
 {
     hide();
-    if (!enabled) {
+
+    if (!g::cfg.openxr_hand_tracking) {
         destroy_trackers();
         creation_attempted = false;
         return;
     }
+
     if (!tracking_supported || !session || !reference_space || time <= 0) {
         return;
     }
@@ -101,7 +118,7 @@ void HandTracking::update(XrSession session, XrSpace reference_space, XrTime tim
             XR_TYPE_REFERENCE_SPACE_CREATE_INFO, nullptr, XR_REFERENCE_SPACE_TYPE_VIEW,
             { { 0, 0, 0, 1 }, { 0, 0, 0 } }
         };
-        if (const auto result = create_space(session, &view_info, &view_space); XR_FAILED(result)) {
+        if (const auto result = xrCreateReferenceSpace(session, &view_info, &view_space); XR_FAILED(result)) {
             view_space = XR_NULL_HANDLE;
             dbg(std::format("Hand VIEW space creation failed ({}); hands hidden until toggled or restarted", static_cast<int>(result)));
             return;
@@ -111,7 +128,7 @@ void HandTracking::update(XrSession session, XrSpace reference_space, XrTime tim
         for (size_t i = 0; i < hand_states.size(); ++i) {
             const XrHandTrackerCreateInfoEXT info {
                 XR_TYPE_HAND_TRACKER_CREATE_INFO_EXT,
-                data_source_enabled ? &source_info : nullptr,
+                use_unobstructed_source ? &source_info : nullptr,
                 i == 0 ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT,
                 XR_HAND_JOINT_SET_DEFAULT_EXT,
             };
@@ -124,20 +141,16 @@ void HandTracking::update(XrSession session, XrSpace reference_space, XrTime tim
             }
             hand_states[i].tracker = tracker;
         }
-        dbg("Left and right hand trackers created; joints use VIEW -> rendering reference conversion (automatic motion compensation)");
+        dbg("Hand trackers created");
     }
     if (!this->enabled()) {
         return;
     }
 
-    // Motion-compensation layers correct this head pose, while older layers
-    // leave xrLocateHandJointsEXT untouched. Head-relative joints multiplied
-    // by this pose inherit the correction without knowing rig motion:
-    // (C * H) * (inverse(H) * J) = C * J. With C=identity this is just J.
-    // Use an identity VIEW space, independent of seat/recenter offsets, and
-    // the exact same time for this pose and both hands' joint queries.
+    // Locate the head and head-relative joints at the same time. This applies
+    // motion compensation from layers that correct the head pose only.
     XrSpaceLocation reference { XR_TYPE_SPACE_LOCATION };
-    reference_result = locate_space(view_space, reference_space, time, &reference);
+    reference_result = xrLocateSpace(view_space, reference_space, time, &reference);
     reference_flags = reference.locationFlags;
     constexpr auto valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
     if (XR_FAILED(reference_result) || (reference_flags & valid) != valid || !valid_pose(reference.pose)) {
@@ -154,7 +167,7 @@ void HandTracking::update(XrSession session, XrSpace reference_space, XrTime tim
         XrHandTrackingDataSourceStateEXT source { XR_TYPE_HAND_TRACKING_DATA_SOURCE_STATE_EXT };
         XrHandJointLocationsEXT locations {
             XR_TYPE_HAND_JOINT_LOCATIONS_EXT,
-            data_source_enabled ? &source : nullptr,
+            use_unobstructed_source ? &source : nullptr,
             XR_FALSE,
             XR_HAND_JOINT_COUNT_EXT,
             hand.joints.data(),
@@ -169,22 +182,23 @@ void HandTracking::update(XrSession session, XrSpace reference_space, XrTime tim
             }
             continue;
         }
-        if (!locations.isActive || (data_source_enabled && !source.isActive)) {
+        if (!locations.isActive) {
             hand.status = Status::Inactive;
             continue;
         }
-        if (data_source_enabled && source.dataSource != XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT) {
-            hand.status = Status::ControllerSource;
-            continue;
+        if (use_unobstructed_source) {
+            if (!source.isActive) {
+                hand.status = Status::Inactive;
+                continue;
+            }
+            if (source.dataSource != XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT) {
+                hand.status = Status::ControllerSource;
+                continue;
+            }
         }
 
-        // isActive and valid joints are the visibility contract. Do not require
-        // TRACKED bits: older Meta runtimes do not set them reliably for hands.
-        const auto invalid = std::ranges::find_if_not(hand.joints, [](const auto& joint) {
-            return (joint.locationFlags & valid) == valid
-                && valid_pose(joint.pose)
-                && std::isfinite(joint.radius) && joint.radius >= 0.0f && joint.radius < 0.1f;
-        });
+        // Older Meta runtimes can report valid joints without setting the tracked bits.
+        const auto invalid = std::ranges::find_if_not(hand.joints, valid_joint);
         hand.active = invalid == hand.joints.end();
         hand.status = hand.active ? Status::Tracked : Status::InvalidJoints;
         if (!hand.active)
@@ -208,25 +222,28 @@ void HandTracking::update(XrSession session, XrSpace reference_space, XrTime tim
     log_status();
 }
 
+static const char* hand_status_name(HandTracking::Status status)
+{
+    using enum HandTracking::Status;
+    switch (status) {
+        case NotLocated: return "not located";
+        case Inactive: return "inactive";
+        case LocateFailed: return "locate failed";
+        case ControllerSource: return "controller source";
+        case InvalidReference: return "invalid head pose";
+        case InvalidJoints: return "invalid joints";
+        case Tracked: return "tracked";
+    }
+    return "unknown";
+}
+
 std::string HandTracking::status() const
 {
     if (!tracking_supported)
         return "Unavailable";
     if (!enabled())
-        return creation_attempted ? "Tracker creation failed" : "Trackers off";
-    const auto name = [](Status status) -> const char* {
-        switch (status) {
-            case Status::NotLocated: return "not located";
-            case Status::Inactive: return "inactive";
-            case Status::LocateFailed: return "locate failed";
-            case Status::ControllerSource: return "controller source";
-            case Status::InvalidReference: return "invalid head pose";
-            case Status::InvalidJoints: return "invalid joints";
-            case Status::Tracked: return "tracked";
-        }
-        return "unknown";
-    };
-    return std::format("L: {}, R: {}", name(hand_states[0].status), name(hand_states[1].status));
+        return creation_attempted ? "Tracker creation failed" : "Hand tracking off";
+    return std::format("Left: {}, Right: {}", hand_status_name(hand_states[0].status), hand_status_name(hand_states[1].status));
 }
 
 void HandTracking::log_status()

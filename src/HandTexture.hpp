@@ -4,10 +4,8 @@
 #include <algorithm>
 #include <cstring>
 
-// DXT1 locks contain rows of 4x4 blocks, including the final 2x2 and 1x1 mips.
-// Templated so pitch handling and failure cleanup can be tested without a GPU.
-template <typename Texture>
-HRESULT upload_hand_texture(Texture* texture, const HandTextureData& data)
+// Copy rows of 4x4 DXT1 blocks using the texture's row pitch.
+inline HRESULT upload_hand_texture(IDirect3DTexture9* texture, const HandTextureData& data)
 {
     for (size_t level = 0; level < data.levels.size(); ++level) {
         const auto& mip = data.levels[level];

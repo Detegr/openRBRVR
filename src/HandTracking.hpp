@@ -25,10 +25,11 @@ public:
         int invalid_joint = -1;
     };
 
-    void initialize(XrInstance instance, XrSystemId system, bool extension_enabled, bool data_source_enabled);
-    // Locate joints in an identity VIEW space, then convert through the VIEW
+    void initialize(XrInstance instance, XrSystemId system, bool data_source_extension_enabled);
+
+    // Locate joints in an identity view space, then convert through the view
     // pose returned by the API layer into the current rendering reference space.
-    void update(XrSession session, XrSpace reference_space, XrTime time, bool enabled);
+    void update(XrSession session, XrSpace reference_space, XrTime time);
     void hide();
     void shutdown();
     bool supported() const { return tracking_supported; }
@@ -41,7 +42,7 @@ private:
     void log_status();
     std::chrono::steady_clock::time_point last_status_log { };
     bool tracking_supported = false;
-    bool data_source_enabled = false;
+    bool use_unobstructed_source = false;
     bool creation_attempted = false;
     XrSpace view_space = XR_NULL_HANDLE;
     XrResult reference_result = XR_SUCCESS;
@@ -50,7 +51,4 @@ private:
     PFN_xrCreateHandTrackerEXT create = nullptr;
     PFN_xrDestroyHandTrackerEXT destroy = nullptr;
     PFN_xrLocateHandJointsEXT locate = nullptr;
-    PFN_xrCreateReferenceSpace create_space = nullptr;
-    PFN_xrDestroySpace destroy_space = nullptr;
-    PFN_xrLocateSpace locate_space = nullptr;
 };
