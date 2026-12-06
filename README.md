@@ -34,15 +34,6 @@ the plugin.
 Plugin settings can be changed from `Options -> Plugins -> openRBRVR` and saved
 to `Plugins/openRBRVR.toml` via the menu.
 
-### Experimental hand tracking
-
-Requires OpenXR and a runtime that supports hand tracking. 
-
-Enable hand tracking through the OpenXR plugin menu and save the settings,
-or edit the existing entries in `Plugins/openRBRVR.toml`:
-
- How to enable handtracking on your headset see the [FAQ](https://github.com/Detegr/openRBRVR/blob/master/FAQ.md).
-
 ## Frequently asked questions
 
 - See the [FAQ](https://github.com/Detegr/openRBRVR/blob/master/FAQ.md).

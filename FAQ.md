@@ -69,7 +69,6 @@ In Virtual Desktop / VDXR
 Quest Virtual Desktop app under **Settings -> Streaming -> Advanced Options**. 
 * Enable **Settings -> Input -> Hand Tracking**
 
-
 ## OpenComposite error: unsupported apptype
 
 openRBRVR has a native OpenXR implementation, so OpenComposite is not required.

@@ -48,17 +48,6 @@ struct HandModel {
 };
 const HandModel& hand_model(XrHandEXT side);
 
-struct HandTextureLevel {
-    uint32_t width;
-    uint32_t height;
-    size_t block_offset;
-};
-struct HandTextureData {
-    std::span<const HandTextureLevel> levels;
-    std::span<const uint64_t> blocks; // Opaque BC1 / D3DFMT_DXT1, little-endian.
-};
-const HandTextureData& hand_texture_data();
-
 // Append the posed hand in the same reference space as the OpenXR views.
 void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& mesh);
 void shade_hand_mesh(HandMesh& mesh, const std::optional<HandLighting>& lighting);

@@ -1515,27 +1515,19 @@ void OpenXR::render_hands(IDirect3DDevice9* dev, RenderTarget target)
             return;
         }
         last_glove_texture_attempt = now;
-        const auto& data = hand_texture_data();
-        // A managed texture survives D3D9 device resets.
-        auto result = dev->CreateTexture(data.levels[0].width, data.levels[0].height,
-            static_cast<UINT>(data.levels.size()), 0, D3DFMT_DXT1, D3DPOOL_MANAGED, &glove_texture, nullptr);
-        if (SUCCEEDED(result)) {
-            result = upload_hand_texture(glove_texture, data);
-        }
-        if (FAILED(result)) {
-            if (glove_texture) {
-                glove_texture->Release();
-                glove_texture = nullptr;
-            }
-            log_hand_draw_error(target, "Create/upload glove texture", result);
+
+        glove_texture = load_hand_texture(dev, "glove.dds");
+        if (!glove_texture) {
             return;
         }
     }
+
     IDirect3DStateBlock9* saved = nullptr;
     if (const auto result = dev->CreateStateBlock(D3DSBT_ALL, &saved); FAILED(result)) {
         log_hand_draw_error(target, "CreateStateBlock", result);
         return;
     }
+
     const auto begin_scene = dev->BeginScene();
     // DXVK returns INVALIDCALL if the game already has a scene open.
     if (FAILED(begin_scene) && begin_scene != D3DERR_INVALIDCALL) {

@@ -48,6 +48,7 @@ pub fn build(b: *std.Build) void {
         "src/Globals.cpp",
         "src/HandAssets.cpp",
         "src/HandMesh.cpp",
+        "src/HandTexture.cpp",
         "src/HandTracking.cpp",
         "src/HedgeHog.cpp",
         "src/Menu.cpp",
@@ -110,6 +111,7 @@ pub fn build(b: *std.Build) void {
     mod.linkSystemLibrary("version", .{});
 
     b.installFile("assets/valve_hands/LICENSE", "Plugins/openRBRVR/Valve-hand-models-LICENSE.txt");
+    b.installFile("assets/valve_hands/glove.dds", "Plugins/openRBRVR/hand_textures/glove.dds");
     b.installFile("LICENSE", "Plugins/openRBRVR/LICENSE");
     b.installFile("README.md", "Plugins/openRBRVR/README.openrbrvr.txt");
     b.installFile("README_FR.md", "Plugins/openRBRVR/README_FR.openrbrvr.txt");
