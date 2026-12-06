@@ -224,9 +224,10 @@ namespace rbr {
         g::is_rendering_car_shadow = false;
     }
 
-    static M4 get_view_frustum_matrix(RenderTarget tgt)
+    static hedgehog::PlaneSet get_view_frustum_planes(RenderTarget tgt)
     {
-        return g::vr->get_projection(tgt) * g::vr->get_eye_pos(tgt) * g::vr->get_pose(tgt) * g::flip_z_matrix * g::horizon_lock_matrix;
+        const auto view = g::vr->get_eye_pos(tgt) * g::vr->get_pose(tgt) * g::flip_z_matrix * g::horizon_lock_matrix;
+        return hedgehog::make_view_planes(g::vr->get_projection(tgt), view);
     }
 
     void __fastcall hedgehog_render(void* world, void* edx)
@@ -238,11 +239,11 @@ namespace rbr {
             const auto target = g::vr_render_target.value();
             const auto multiview = dx::multiview_rendering_enabled();
 
-            M4 clip_matrices[2] = { get_view_frustum_matrix(target) };
+            hedgehog::PlaneSet view_planes[2] = { get_view_frustum_planes(target) };
             if (multiview) {
-                clip_matrices[1] = get_view_frustum_matrix(render_target_counterpart(target));
+                view_planes[1] = get_view_frustum_planes(render_target_counterpart(target));
             }
-            const auto views = std::span<const M4>(clip_matrices, multiview ? 2 : 1);
+            const auto views = std::span<const hedgehog::PlaneSet>(view_planes, multiview ? 2 : 1);
 
             if (target == FocusLeft || target == FocusRight) {
                 // The focus view is inside the peripheral view, so only the objects visible in it need to be tested

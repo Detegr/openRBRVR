@@ -35,9 +35,9 @@ static M4 create_default_projection_matrix(float aspect, float z_near, float z_f
     auto ret = glm::perspectiveRH_ZO(glm::radians(60.0f), aspect, z_near, z_far);
 
     if (reverse_z) {
-        ret[2][2] = z_near / (z_near - z_far);
+        ret[2][2] = z_near / (z_far - z_near);
         ret[2][3] = -1.0f;
-        ret[3][2] = z_near;
+        ret[3][2] = z_far * ret[2][2];
     }
 
     return ret;

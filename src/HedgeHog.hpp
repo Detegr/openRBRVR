@@ -8,6 +8,7 @@
 
 namespace hedgehog {
     struct VisibilityManager;
+    struct PlaneSet;
 
     // Hookable functions
     void __stdcall hedgehog_cull(VisibilityManager* visibility_manager, uint32_t slot);
@@ -15,11 +16,12 @@ namespace hedgehog {
     // HedgeHog's own main view culling, done once per frame with the game camera
     void enable_hedgehog_cull(bool enabled);
 
-    void cull(void* world, const M4& clip_matrix);
-    void cull_union(void* world, std::span<const M4> clip_matrices);
+    PlaneSet make_view_planes(const M4& projection, const M4& view);
+    void cull(void* world, const PlaneSet& view_planes);
+    void cull_union(void* world, std::span<const PlaneSet> view_planes);
 
     // Culls testing only the given objects (indices to the object list)
-    void cull_subset(void* world, std::span<const M4> clip_matrices, std::span<const int32_t> objects);
+    void cull_subset(void* world, std::span<const PlaneSet> view_planes, std::span<const int32_t> objects);
 
     // Marks all the objects visible
     void show_all(void* world);

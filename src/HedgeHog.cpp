@@ -3,7 +3,6 @@
 #include "RBR.hpp"
 
 #include <algorithm>
-#include <cmath>
 #include <gtc/matrix_access.hpp>
 #include <optional>
 
@@ -38,25 +37,35 @@ namespace hedgehog {
         return world->cameras_begin[world->active_camera];
     }
 
-    static Plane plane_from_rows(const M4& m, int row, float sign)
+    PlaneSet make_view_planes(const M4& projection, const M4& view)
     {
-        return glm::row(m, 3) + sign * glm::row(m, row);
+        const auto w = glm::row(projection, 3);
+        const auto x = glm::row(projection, 0);
+        const auto y = glm::row(projection, 1);
+        const auto z = glm::row(projection, 2);
+        const auto w_minus_z = w - z;
+        const auto reverse_z = z.w > 0.0f;
+
+        // Find the clip planes before applying head movement so rounding doesn't shift the far plane.
+        PlaneSet planes { {
+            w + x, w - x, w - y, w + y,
+            reverse_z ? z : w_minus_z,
+            reverse_z ? w_minus_z : z,
+        } };
+        const auto to_game_view = glm::transpose(view);
+        for (auto& plane : planes.planes) {
+            const auto normal_length = glm::length(glm::vec3(plane));
+            if (normal_length > 0.0f) {
+                plane /= normal_length;
+            }
+            plane = to_game_view * plane;
+        }
+        return planes;
     }
 
-    static const PlaneSet& make_world_planes(CHH_CameraFreeFly* cam, const M4& m)
+    static const PlaneSet& make_world_planes(CHH_CameraFreeFly* cam, const PlaneSet& view_planes)
     {
-        constexpr Plane inside { 0.0f, 0.0f, 0.0f, 1.0f };
-        const auto far_z = cam->far_z;
-        const auto has_far = std::isfinite(far_z) && far_z > 0.0f;
-
-        Plane* p = cam->view_planes.set.planes;
-        p[0] = plane_from_rows(m, 0, +1.0f); // left
-        p[1] = plane_from_rows(m, 0, -1.0f); // right
-        p[2] = plane_from_rows(m, 1, -1.0f); // top
-        p[3] = plane_from_rows(m, 1, +1.0f); // bottom
-        p[4] = has_far ? Plane { 0.0f, 0.0f, 0.0f, far_z } - glm::row(m, 3) : inside; // far
-        p[5] = glm::row(m, 2); // near
-
+        cam->view_planes.set = view_planes;
         cam->vtbl->to_world_space(cam);
         return cam->world_planes.set;
     }
@@ -105,11 +114,11 @@ namespace hedgehog {
         return best;
     }
 
-    void cull(void* p, const M4& clip_matrix)
+    void cull(void* p, const PlaneSet& view_planes)
     {
         auto* world = static_cast<CHH_World*>(p);
         if (auto cam = get_cull_camera(world); cam) {
-            make_world_planes(cam, clip_matrix);
+            make_world_planes(cam, view_planes);
             world->visibility_manager->data->main_view_planes = cam->world_planes;
             g::hooks::hedgehog_cull.call(world->visibility_manager, MAIN_VIEW_SLOT);
         }
@@ -117,7 +126,7 @@ namespace hedgehog {
 
     // Cull function that calls HedgeHog's box test for multiple planes and combines the results.
     // Tests all the objects, or only the given ones.
-    static void cull_objects(void* p, std::span<const M4> clip_matrices, std::optional<std::span<const int32_t>> objects)
+    static void cull_objects(void* p, std::span<const PlaneSet> view_planes, std::optional<std::span<const int32_t>> objects)
     {
         auto* world = static_cast<CHH_World*>(p);
         auto cam = get_cull_camera(world);
@@ -127,9 +136,9 @@ namespace hedgehog {
 
         constexpr size_t max_views = 2;
         PlaneSet sets[max_views];
-        const auto count = std::min(clip_matrices.size(), max_views);
+        const auto count = std::min(view_planes.size(), max_views);
         for (size_t i = 0; i < count; ++i) {
-            sets[i] = make_world_planes(cam, clip_matrices[i]);
+            sets[i] = make_world_planes(cam, view_planes[i]);
         }
         const auto planes = std::span<const PlaneSet>(sets, count);
 
@@ -190,14 +199,14 @@ namespace hedgehog {
     }
 
     // Used to cull both eye projections with one draw call (when multiview is enabled)
-    void cull_union(void* world, std::span<const M4> clip_matrices)
+    void cull_union(void* world, std::span<const PlaneSet> view_planes)
     {
-        cull_objects(world, clip_matrices, std::nullopt);
+        cull_objects(world, view_planes, std::nullopt);
     }
 
-    void cull_subset(void* world, std::span<const M4> clip_matrices, std::span<const int32_t> objects)
+    void cull_subset(void* world, std::span<const PlaneSet> view_planes, std::span<const int32_t> objects)
     {
-        cull_objects(world, clip_matrices, objects);
+        cull_objects(world, view_planes, objects);
     }
 
     void show_all(void* world)

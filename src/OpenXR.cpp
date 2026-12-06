@@ -170,9 +170,9 @@ static glm::mat4 create_projection_matrix(const XrFovf& fov, float z_near, float
     projection[2][1] = (tan_up + tan_down) / tan_height;
 
     if (reverse_z) {
-        projection[2][2] = z_near / (z_near - z_far);
+        projection[2][2] = z_near / (z_far - z_near);
         projection[2][3] = -1.0f;
-        projection[3][2] = z_near;
+        projection[3][2] = z_far * projection[2][2];
     } else {
         projection[2][2] = -(z_far + z_near) / (z_far - z_near);
         projection[2][3] = -1.0f;

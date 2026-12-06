@@ -1,6 +1,6 @@
 .{
     .name = .openRBRVR,
-    .version = "3.0.0-beta5",
+    .version = "3.0.0-beta6",
     .paths = .{"src"},
     .dependencies = .{
         .compile_commands = .{

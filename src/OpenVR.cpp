@@ -48,9 +48,9 @@ constexpr M4 OpenVR::get_projection_matrix(RenderTarget eye, float z_near, float
         { mat.m[0][3], mat.m[1][3], mat.m[2][3], mat.m[3][3] });
 
     if (reverse_z) [[likely]] {
-        ret[2][2] = z_near / (z_near - z_far);
+        ret[2][2] = z_near / (z_far - z_near);
         ret[2][3] = -1.0f;
-        ret[3][2] = z_near;
+        ret[3][2] = z_far * ret[2][2];
     }
 
     return ret;
