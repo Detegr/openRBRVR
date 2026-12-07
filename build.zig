@@ -46,6 +46,7 @@ pub fn build(b: *std.Build) void {
         "src/DummyVR.cpp",
         "src/Dx.cpp",
         "src/Globals.cpp",
+        "src/GpuTimer.cpp",
         "src/HandAssets.cpp",
         "src/HandMesh.cpp",
         "src/HandTexture.cpp",

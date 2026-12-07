@@ -1050,6 +1050,9 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
         }
     }
 
+    // Finish timing the D3D9 work before acquiring and waiting for OpenXR images
+    gpu_timer.end();
+
     auto& left = acquire_swapchain_image(LeftEye);
     auto& right = acquire_swapchain_image(RightEye);
 
@@ -1127,8 +1130,6 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
             prepared_overlay_target = overlay_target;
         }
     }
-
-    gpu_timer.end();
 }
 
 ID3D11Texture2D* OpenXR::acquire_overlay_image_texture()

@@ -1,5 +1,6 @@
 #pragma once
 
+#include "GpuTimer.hpp"
 #include "RenderTarget.hpp"
 #include "Util.hpp"
 
@@ -89,24 +90,6 @@ struct FrameTimingInfo {
     uint32_t reprojection_flags;
     uint32_t mispresented_frames;
     uint32_t dropped_frames;
-};
-
-class GpuTimer {
-public:
-    void init(IDirect3DDevice9* dev);
-    void release();
-
-    void begin();
-    void end();
-
-    float get_elapsed();
-
-private:
-    bool queries_free_to_use = true;
-    IDirect3DQuery9* start_query = nullptr;
-    IDirect3DQuery9* end_query = nullptr;
-    IDirect3DQuery9* disjoint_query = nullptr;
-    IDirect3DQuery9* freq_query = nullptr;
 };
 
 struct RenderContext {
