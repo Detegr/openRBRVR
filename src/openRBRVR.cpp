@@ -9,6 +9,7 @@
 
 #include "Config.hpp"
 #include "D3D.hpp"
+#include "DebugOverlay.hpp"
 #include "Dx.hpp"
 #include "Globals.hpp"
 #include "Hook.hpp"
@@ -97,6 +98,7 @@ openRBRVR::openRBRVR(IRBRGame* g)
 
 openRBRVR::~openRBRVR()
 {
+    debug_overlay::shutdown();
     if (g::vr) {
         delete g::vr;
     }

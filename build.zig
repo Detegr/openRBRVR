@@ -27,6 +27,7 @@ pub fn build(b: *std.Build) void {
         .target = target,
         .optimize = optimize,
     });
+    const imgui = b.dependency("imgui", .{});
 
     var mod = b.createModule(.{
         .target = target,
@@ -43,6 +44,7 @@ pub fn build(b: *std.Build) void {
 
     mod.addCSourceFiles(.{ .files = &.{
         "src/API.cpp",
+        "src/DebugOverlay.cpp",
         "src/DummyVR.cpp",
         "src/Dx.cpp",
         "src/Globals.cpp",
@@ -65,6 +67,19 @@ pub fn build(b: *std.Build) void {
         "-Wno-ignored-attributes",
         "--std=c++23",
     } });
+
+    mod.addCSourceFiles(.{
+        .root = imgui.path(""),
+        .files = &.{
+            "imgui.cpp",
+            "imgui_draw.cpp",
+            "imgui_tables.cpp",
+            "imgui_widgets.cpp",
+            "backends/imgui_impl_dx9.cpp",
+        },
+        .flags = &.{"--std=c++23"},
+    });
+    mod.addIncludePath(imgui.path(""));
 
     mod.addIncludePath(.{ .cwd_relative = "thirdparty" });
     mod.addIncludePath(.{ .cwd_relative = "thirdparty/glm" });

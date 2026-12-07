@@ -103,8 +103,12 @@ namespace g {
     // String containing the current DXVK version in use
     extern std::string dxvk_version;
 
-    // Int for the target HMD framerate
+    // Measured frame rate and target HMD frame rate
+    extern int fps;
     extern int target_fps;
+
+    extern int failed_multiview_base_game_shaders;
+    extern int failed_multiview_external_shaders;
 
     // Force tracked hands to be always shown
     extern bool force_show_tracked_hands;

@@ -25,7 +25,10 @@ namespace g {
     bool seat_position_loaded;
     bool reverse_z;
     std::string dxvk_version = "Unknown";
+    int fps;
     int target_fps;
+    int failed_multiview_base_game_shaders;
+    int failed_multiview_external_shaders;
     bool force_show_tracked_hands = false;
 
     namespace hooks {

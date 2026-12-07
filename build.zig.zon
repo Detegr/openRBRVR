@@ -3,6 +3,10 @@
     .version = "3.0.0-beta6",
     .paths = .{"src"},
     .dependencies = .{
+        .imgui = .{
+            .url = "https://codeload.github.com/ocornut/imgui/tar.gz/refs/tags/v1.91.5",
+            .hash = "N-V-__8AAB7EZQBRJCbavfDOkwhTo_tSAJ63ZJ-WFQOXpGcB",
+        },
         .compile_commands = .{
             .url = "https://github.com/the-argus/zig-compile-commands/archive/9400cd1963ea6bb58fe47ba7d9700075b808cdd2.tar.gz",
             .hash = "zig_compile_commands-0.0.1-OZg5-e_JAAAGg1WHAePtq4l4Uvjs34BexnFFCZk63EaG",

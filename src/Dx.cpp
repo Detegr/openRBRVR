@@ -1,13 +1,12 @@
 #include "Dx.hpp"
+#include "DebugOverlay.hpp"
 #include "DummyVR.hpp"
 #include "Globals.hpp"
-#include "IPlugin.h"
 #include "Menu.hpp"
 #include "OpenVR.hpp"
 #include "OpenXR.hpp"
 #include "RBR.hpp"
 #include "Util.hpp"
-#include "Version.hpp"
 
 #include <algorithm>
 #include <array>
@@ -16,15 +15,12 @@
 // Compilation unit global variables
 namespace g {
     static std::chrono::steady_clock::time_point second_start;
-    static int fps;
     static int current_frames;
     static std::vector<IDirect3DVertexShader9*> base_game_shaders;
     static std::vector<IDirect3DVertexShader9*> base_game_multiview_shaders;
     static std::vector<IDirect3DVertexShader9*> external_shaders;
     static std::vector<IDirect3DVertexShader9*> external_multiview_shaders;
     static std::unordered_map<uint32_t, std::array<float, 16>> deferred_shader_constants;
-    static int failed_multiview_base_game_shaders;
-    static int failed_multiview_external_shaders;
 }
 
 namespace dx {
@@ -178,112 +174,6 @@ namespace dx {
         return ret;
     }
 
-    static void draw_debug_info(uint64_t cpu_frametime_us)
-    {
-        g::game->SetColor(1, 0, 1, 1.0);
-        g::game->SetFont(IRBRGame::EFonts::FONT_DEBUG);
-
-        float i = 0.0f;
-        auto t = g::vr->get_frame_timing();
-        const float cpuTime = cpu_frametime_us / 1000.0f;
-        static float gpu_total = 0.0f;
-
-        if (g::vr->get_runtime_type() != OPENVR) {
-            if (t.gpu_total > 0.0) {
-                // Cache non-zero GPU total value as we won't get a new value for every frame
-                gpu_total = t.gpu_total * 1000.0f;
-            }
-        }
-
-        if (g::cfg.debug_mode == 0) {
-            g::game->WriteText(0, 18 * ++i, std::format("openRBRVR {}", VERSION_STR).c_str());
-            g::game->WriteText(0, 18 * ++i, g::dxvk_version.c_str());
-            g::game->WriteText(0, 18 * ++i, std::format("VR runtime: {}", g::vr->get_runtime_type() == OPENVR ? "OpenVR (SteamVR)" : "OpenXR").c_str());
-
-            if (g::vr->get_runtime_type() == OPENVR) {
-                static uint32_t totalDroppedFrames = 0;
-                static uint32_t totalMispresentedFrames = 0;
-                totalDroppedFrames += t.dropped_frames;
-                totalMispresentedFrames += t.mispresented_frames;
-
-                g::game->WriteText(0, 18 * ++i,
-                    std::format("CPU: render time: {:.2f}ms, present: {:.2f}ms, waitforpresent: {:.2f}ms",
-                        cpuTime,
-                        t.cpu_present_call,
-                        t.cpu_wait_for_present)
-                        .c_str());
-                g::game->WriteText(0, 18 * ++i,
-                    std::format("GPU: presubmit {:.2f}ms, postSubmit: {:.2f}ms, total: {:.2f}ms",
-                        t.gpu_pre_submit,
-                        t.gpu_post_submit,
-                        t.gpu_total)
-                        .c_str());
-                g::game->WriteText(0, 18 * ++i,
-                    std::format("Compositor: CPU: {:.2f}ms, GPU: {:.2f}ms, submit: {:.2f}ms",
-                        t.compositor_cpu,
-                        t.compositor_gpu,
-                        t.compositor_submit_frame)
-                        .c_str());
-                g::game->WriteText(0, 18 * ++i,
-                    std::format("Total mispresented frames: {}, Total dropped frames: {}, Reprojection flags: {:X}",
-                        totalMispresentedFrames,
-                        totalDroppedFrames,
-                        t.reprojection_flags)
-                        .c_str());
-            } else {
-                g::game->WriteText(0, 18 * ++i, std::format("CPU: render time: {:.2f}ms", cpuTime).c_str());
-                g::game->WriteText(0, 18 * ++i, std::format("GPU: render time: {:.2f}ms", gpu_total).c_str());
-            }
-
-            g::game->WriteText(0, 18 * ++i, std::format("Mods: {}", rbrhud::is_loaded() ? "RBRHUD" : "").c_str());
-            g::game->WriteText(0, 18 * ++i, std::format("Render context: {}", g::vr->get_current_render_context_name()).c_str());
-            const auto& [lw, lh] = g::vr->get_render_resolution(LeftEye);
-            const auto& [rw, rh] = g::vr->get_render_resolution(RightEye);
-            g::game->WriteText(0, 18 * ++i, std::format("Render resolution: {}x{} (left), {}x{} (right)", lw, lh, rw, rh).c_str());
-            if (g::vr->is_using_quad_view_rendering()) {
-                const auto& [flw, flh] = g::vr->get_render_resolution(FocusLeft);
-                const auto& [frw, frh] = g::vr->get_render_resolution(FocusRight);
-                g::game->WriteText(0, 18 * ++i, std::format("                         {}x{} (focus left), {}x{} (focus right)", flw, flh, frw, frh).c_str());
-                const auto qv = reinterpret_cast<OpenXR*>(g::vr)->native_quad_views;
-                g::game->WriteText(0, 18 * ++i, std::format("{}oveated rendering {}", qv ? "Native F" : "F", qv ? "" : "via Quad-Views-Foveated OpenXR layer").c_str());
-            }
-            if (g::vr->is_using_quad_view_rendering()) {
-                g::game->WriteText(0, 18 * ++i, std::format("Anti-aliasing: {}x, peripheral: {}x", static_cast<int>(g::vr->get_current_render_context()->msaa), static_cast<int>(g::cfg.peripheral_msaa)).c_str());
-            } else {
-                g::game->WriteText(0, 18 * ++i, std::format("Anti-aliasing: {}x", static_cast<int>(g::vr->get_current_render_context()->msaa)).c_str());
-            }
-            if (multiview_rendering_enabled()) {
-                g::game->WriteText(0, 18 * ++i, std::format("Multiview rendering").c_str());
-                if (g::failed_multiview_base_game_shaders > 0)
-                    g::game->WriteText(0, 18 * ++i, std::format("  Failed base game shaders: {}", g::failed_multiview_base_game_shaders).c_str());
-                if (g::failed_multiview_external_shaders > 0)
-                    g::game->WriteText(0, 18 * ++i, std::format("  Failed external shaders: {}", g::failed_multiview_external_shaders).c_str());
-            }
-            g::game->WriteText(0, 18 * ++i, std::format("Anisotropic filtering: {}x", g::cfg.anisotropy).c_str());
-            g::game->WriteText(0, 18 * ++i, std::format("Current stage ID: {}", rbr::get_current_stage_id()).c_str());
-        } else {
-            float frameTime;
-            if (g::vr->get_runtime_type() == OPENVR) {
-                frameTime = std::max<float>(cpuTime, t.gpu_total);
-            } else {
-                frameTime = std::max<float>(cpuTime, gpu_total);
-            }
-
-            if (g::fps > 0 && g::target_fps > 0) {
-                const auto target = 1000.0 / g::target_fps;
-                if (frameTime / target < 0.7) {
-                    g::game->SetColor(0.7f, 1.0f, 0, 1.0f);
-                } else if (g::fps < (g::target_fps - 1)) {
-                    g::game->SetColor(1.0f, 0.0f, 0, 1.0f);
-                } else {
-                    g::game->SetColor(1.0f, 0.6f, 0, 1.0f);
-                }
-
-                g::game->WriteText(0, 0, std::format("{}", g::fps).c_str());
-            }
-        }
-    }
-
     // Render `renderTarget2d` on a plane for both eyes
     static void render_vr_overlay(RenderTarget render_target_2d, bool clear)
     {
@@ -348,6 +238,9 @@ namespace dx {
                 if (g::draw_overlay_border) {
                     render_overlay_border(g::d3d_dev, g::vr->get_overlay_border());
                 }
+                if (g::cfg.debug) {
+                    debug_overlay::draw();
+                }
                 g::vr->finish_vr_rendering(g::d3d_dev, g::current_2d_render_target.value());
                 render_vr_overlay(g::current_2d_render_target.value(), !rbr::is_rendering_3d());
             }
@@ -386,11 +279,17 @@ namespace dx {
                     render_companion_window_from_render_target(g::d3d_dev, g::vr, Overlay);
                 }
             }
+            if (g::cfg.debug && !g::current_2d_render_target && g::original_render_target) {
+                debug_overlay::draw();
+            }
             g::vr->prepare_frames_for_hmd(g::d3d_dev);
         }
 
         auto frame_end = std::chrono::steady_clock::now();
-        auto cpu_frame_time = std::chrono::duration_cast<std::chrono::microseconds>(frame_end - g::frame_start);
+        const float cpu_ms = g::frame_start == std::chrono::steady_clock::time_point {}
+            ? 0.0f
+            : std::chrono::duration<float, std::milli>(frame_end - g::frame_start).count();
+        g::frame_start = {};
 
         ret = g::hooks::present.call(g::d3d_dev, pSourceRect, pDestRect, hDestWindowOverride, pDirtyRegion);
         g::current_frames++;
@@ -399,7 +298,7 @@ namespace dx {
             g::vr->submit_frames_to_hmd(g::d3d_dev);
 
             if (g::cfg.debug) {
-                draw_debug_info(cpu_frame_time.count());
+                debug_overlay::sample(cpu_ms);
             }
         }
 
@@ -665,6 +564,7 @@ namespace dx {
             MessageBoxA(hFocusWindow, e.what(), "Hooking failed", MB_OK);
         }
 
+        debug_overlay::shutdown();
         g::d3d_dev = dev;
 
         try {
