@@ -247,13 +247,9 @@ namespace rbr {
 
             if (target == FocusLeft || target == FocusRight) {
                 // The focus view is inside the peripheral view, so only the objects visible in it need to be tested
-                hedgehog::cull_subset(world, views, g::peripheral_visible_objects[target - FocusLeft]);
+                hedgehog::cull(world, views, g::peripheral_visible_objects[target - FocusLeft]);
             } else {
-                if (multiview) {
-                    hedgehog::cull_union(world, views);
-                } else {
-                    hedgehog::cull(world, views[0]);
-                }
+                hedgehog::cull(world, views);
 
                 if (g::vr->is_using_quad_view_rendering()) {
                     const auto visible = hedgehog::visible_objects(world);

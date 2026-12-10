@@ -17,13 +17,8 @@ namespace hedgehog {
     void enable_hedgehog_cull(bool enabled);
 
     PlaneSet make_view_planes(const M4& projection, const M4& view);
-    void cull(void* world, const PlaneSet& view_planes);
-    void cull_union(void* world, std::span<const PlaneSet> view_planes);
-
-    // Culls testing only the given objects (indices to the object list)
-    void cull_subset(void* world, std::span<const PlaneSet> view_planes, std::span<const int32_t> objects);
-
-    // Marks all the objects visible
+    // Run culling for each plane in `view_planes`, and only for objects in `objects`. If `objects` is a nullopt, run for all objects.
+    void cull(void* world, std::span<const PlaneSet> view_planes, std::optional<std::span<const int32_t>> objects = std::nullopt);
     void show_all(void* world);
 
     // Indices of the objects that were visible in the latest cull

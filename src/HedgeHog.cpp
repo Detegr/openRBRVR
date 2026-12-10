@@ -3,7 +3,9 @@
 #include "RBR.hpp"
 
 #include <algorithm>
+#include <cmath>
 #include <gtc/matrix_access.hpp>
+#include <gtc/matrix_inverse.hpp>
 #include <optional>
 
 namespace hedgehog {
@@ -99,8 +101,24 @@ namespace hedgehog {
         return result;
     }
 
-    static BoxTestResult box_test_multiple(const BoundingBox* box, std::span<const PlaneSet> sets)
+    struct DrawDistance {
+        glm::vec3 origin;
+        float radius;
+
+        bool excludes(const BoundingBox* box) const
+        {
+            const auto offset = glm::abs(glm::make_vec3(box->center) - origin);
+            const auto nearest = glm::max(offset - glm::make_vec3(box->half_size), glm::vec3(0.0f));
+            return glm::dot(nearest, nearest) > (radius * radius);
+        }
+    };
+
+    static BoxTestResult box_test_multiple(const BoundingBox* box, std::span<const PlaneSet> sets, const std::optional<DrawDistance>& draw_distance)
     {
+        if (draw_distance && draw_distance->excludes(box)) {
+            return BoxTestResult::Outside;
+        }
+
         if (sets.empty()) {
             return BoxTestResult::Inside;
         }
@@ -111,21 +129,10 @@ namespace hedgehog {
             if (best == BoxTestResult::Inside)
                 break;
         }
+
         return best;
     }
 
-    void cull(void* p, const PlaneSet& view_planes)
-    {
-        auto* world = static_cast<CHH_World*>(p);
-        if (auto cam = get_cull_camera(world); cam) {
-            make_world_planes(cam, view_planes);
-            world->visibility_manager->data->main_view_planes = cam->world_planes;
-            g::hooks::hedgehog_cull.call(world->visibility_manager, MAIN_VIEW_SLOT);
-        }
-    }
-
-    // Cull function that calls HedgeHog's box test for multiple planes and combines the results.
-    // Tests all the objects, or only the given ones.
     static void cull_objects(void* p, std::span<const PlaneSet> view_planes, std::optional<std::span<const int32_t>> objects)
     {
         auto* world = static_cast<CHH_World*>(p);
@@ -143,6 +150,19 @@ namespace hedgehog {
         const auto planes = std::span<const PlaneSet>(sets, count);
 
         auto vis = world->visibility_manager->data;
+        if (count == 1 && !objects) {
+            // This pointer is set by HedgeHog when running normal culling.
+            // Do it here as well because it might be meaningful.
+            vis->main_view_planes = cam->world_planes;
+        }
+
+        std::optional<DrawDistance> draw_distance;
+        if (!planes.empty() && std::isfinite(cam->far_z) && cam->far_z > 0.0f) {
+            // The game camera is shared by both eyes and excludes headset movement.
+            const auto camera_to_world = glm::affineInverse(glm::make_mat4(cam->view));
+            draw_distance = DrawDistance { glm::vec3(camera_to_world[3]), cam->far_z };
+        }
+
         if (!vis->objects_begin) {
             vis->visible_object_count = 0;
             vis->visible_subitem_count = 0;
@@ -164,7 +184,7 @@ namespace hedgehog {
         const auto test_object = [&](int32_t i) {
             Object* obj = vis->objects_begin[i]->object;
 
-            const auto hit = box_test_multiple(&obj->box, planes);
+            const auto hit = box_test_multiple(&obj->box, planes, draw_distance);
             obj->visible = (hit != BoxTestResult::Outside);
             vis->box_test_results[i] = hit;
             if (hit == BoxTestResult::Outside)
@@ -174,7 +194,7 @@ namespace hedgehog {
             vis->visible_object_count++;
 
             for (SubItem* sub : std::span(obj->sub_items_begin, obj->sub_items_end)) {
-                const auto hit = box_test_multiple(&sub->box, planes);
+                const auto hit = box_test_multiple(&sub->box, planes, draw_distance);
                 vis->subitem_box_test_results[sub->id].box_test_result = hit;
 
                 if (hit == BoxTestResult::Outside)
@@ -187,6 +207,8 @@ namespace hedgehog {
 
         if (objects) {
             for (const auto i : *objects) {
+                // `i` should always be within these limits,
+                // but better be safe than sorry
                 if (i >= 0 && i < object_count) {
                     test_object(i);
                 }
@@ -198,13 +220,7 @@ namespace hedgehog {
         }
     }
 
-    // Used to cull both eye projections with one draw call (when multiview is enabled)
-    void cull_union(void* world, std::span<const PlaneSet> view_planes)
-    {
-        cull_objects(world, view_planes, std::nullopt);
-    }
-
-    void cull_subset(void* world, std::span<const PlaneSet> view_planes, std::span<const int32_t> objects)
+    void cull(void* world, std::span<const PlaneSet> view_planes, std::optional<std::span<const int32_t>> objects)
     {
         cull_objects(world, view_planes, objects);
     }
