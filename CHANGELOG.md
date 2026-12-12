@@ -1,3 +1,20 @@
+## 3.0.0
+
+- Add support for hand tracking contributed by MatteKarla
+- Add an experimental 'dummy' runtime for running the plugin without a VR
+headset. This allows to run for example horizon locking on a normal monitor.
+- Fix OpenXR GPU measurements sometimes getting stuck
+- Update to DXVK 3.2
+- Move reverse-z buffer implementation to RBRHUD plugin and drop the implementation from this plugin
+- Fix cube map rendering so that they're rendered only once per frame as they should. This allows running cubic environment maps with a reasonable performance cost.
+- Fix desktop view when foveated rendering is in use. The full view is now drawn on the desktop window instead of just the focus view.
+- Fix object culling. Objects should no longer pop out of the peripheral view, ever.
+- Use OpenXR overlay layer for rendering menus. This should make menus look sharper when using OpenXR. With some runtimes this may not work, a workaround is to set `menuCompositionLayer = false` under `[OpenXR]` settings.
+- Fix car shadow rendering
+- Low-pass horizon locking can now be reverted to full lock, like it was before version `2.2.0`, by setting the locking values to `Full`
+- Reimplement debug overlay with ImGui library to make it look better
+- Add frame time graph to full debug view. Also FPS + time graph is available.
+
 ## 2.2.4
 
 - Fix SteamVR OpenXR initialization in DXVK
