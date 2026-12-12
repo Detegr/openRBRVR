@@ -1,82 +1,101 @@
-# FAQ
+# Questions fréquentes
 
 [🇬🇧](FAQ.md) - [🇨🇿](FAQ_CZ.md) - [🇫🇷](FAQ_FR.md)
 
 ## Le plugin ne démarre pas
 
-### Il manque Direct3DCreateVR
+### d3d9.dll incompatible
 
-![Direct3DCreateVR missing](img/d3dcreatevr.png)
+Le fichier `d3d9.dll` dans le dossier de RBR doit provenir de la version
+distribuée d’openRBRVR. Fermez RBR et réinstallez openRBRVR, ou décompressez
+l’archive de la version dans le dossier de RBR pour remplacer `d3d9.dll`.
+Dans le lanceur RSF, activez la réalité virtuelle et sélectionnez openRBRVR.
 
-Le fichier `d3d9.dll` ne provient pas des releases de openRBRVR. Le launcher RSF fait parfois de mauvaises installations, essayer les étapes ci-dessous pour résoudre le problème :
+## Puis-je utiliser OpenXR à la place d’OpenVR ou de SteamVR ?
 
-- Fermer RBR
-- Changer avec le plugin RBRVR et revenir sur le plugin openRBRVR (si les deux sont installés).
+Oui. Richard Burns Rally est une application 32 bits. L’environnement
+d’exécution OpenXR actif doit donc prendre en charge les applications 32 bits
+et votre casque. SteamVR prend en charge OpenXR en 32 bits depuis la version
+2.17. Pour en profiter, définissez SteamVR comme environnement d’exécution
+OpenXR dans les paramètres de SteamVR.
+Consultez les [notes de publication de SteamVR 2.17 de Valve](https://steamcommunity.com/games/250820/announcements/detail/679635225181946199).
 
-Si cela ne fonctionne pas, essayer les étapes suivantes :
+## Puis-je voir mes mains dans le cockpit ?
 
-- Fermer RBR
-- Désactiver le mode VR dans le launcher RSF et s'assurer que le paramètre 2D plein écran est sur "Normal" et non sur "Vulkan".
-- Fermer le launcher RSF et relancer le dernier Rallysimfans\_Installer.exe. Choisir "Update Existing Installation" (s'assurer que RBRVR et openRBRVR soient cochés dans la liste).
+En mode OpenXR, le plugin peut afficher vos mains si l’environnement
+d’exécution prend en charge `XR_EXT_hand_tracking`. Activez
+`Options -> Plugins -> openRBRVR -> OpenXR settings -> Use hand tracking`
+et enregistrez les paramètres du plugin, ou utilisez la configuration suivante
+dans `Plugins/openRBRVR.toml`.
 
-### Le jeu crash et se ferme
+```toml
+runtime = 'openxr'
 
-- S'assurer que le plugin Light n'est pas activé. Le mode n'est pas compatible avec RBRRV.
-- SI openXR est utilisé, s'assurer que le casque le supporte.
+[OpenXR]
+handTracking = true
+```
 
-## Est-que je peux utiliser OpenXR à la place de OpenVR/SteamVR ?
+### Quest 3 avec Virtual Desktop (VDXR)
 
-OpenXR est supporté par les casques qui on 32-bit OpenXR runtime disponible. Voir le tableau ci-dessous pour vérifier que votre casque est compatible :
+- Activez **Hands and body tracking** dans les paramètres du casque.
+- Dans l’application Virtual Desktop du casque, activez
+  **Forward tracking data to PC** dans **Streaming** et **Hand Tracking**
+  dans **Input**.
 
-| Fabriquant   | Runtime                                                                   | Support     | Comments                                                                    |
-| ------------ | ------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------- |
-| Pimax        | [Pimax-OpenXR](https://github.com/mbucchia/Pimax-OpenXR)                  | ✅          |                                                                             |
-| Oculus       | Oculus OpenXR / [VDXR](https://github.com/mbucchia/VirtualDesktop-OpenXR) | ✅          |                                                                             |
-| Pico         | [VDXR](https://github.com/mbucchia/VirtualDesktop-OpenXR)                 | ✅          |                                                                             |
-| Reverb       | WMR avec [OpenXR-Vk-D3D12](https://github.com/mbucchia/OpenXR-Vk-D3D12)   | ✅*         | A besoin de contourner la synchronisation qui peut potentiellement avoir un impact sur les performances  |
-| Valve        | SteamVR OpenXR                                                            | ⛔          | 32-bit runtime non disponible                                               |
-| Varjo        | Varjo OpenXR                                                              | ⛔          | 32-bit runtime non disponible                                               |
+## Erreur OpenComposite « unsupported apptype »
 
-Activer OpenXR runtime depuis `Options -> Plugins -> openRBRVR -> VR runtime`
-ou éditer `openRBRVR.toml` pour avoir `runtime = 'openxr'`. Pour les casques
-Reverbs, sélectionner `OpenXR (Reverb compatibility mode)` depuis le jeu ou
-mettre `runtime = 'openxr-wmr'` dans le toml.
+Dans l’utilitaire de sélection de l’environnement d’exécution OpenComposite,
+sélectionnez le mode `SteamVR` pour `RichardBurnsRally_SSE.exe`. Cela désactive
+OpenComposite pour RBR et permet à openRBRVR d’utiliser sa propre implémentation
+d’OpenXR.
 
-## Mes FPS sont pire que dans RBRVR
+## Comment recentrer la vue en VR ?
 
-- Désactiver l'environnement cubique
-- S'assurer que l'anti-aliasing n'est pas trop élevé. Généralement 4x SRS est le maximum acceptable, sachant que la majorité des configurations ne peuvent pas aller au-delà de 2x SRS.
+- Sélectionnez `Options -> Plugins -> openRBRVR -> Recenter VR view`.
+- Pour assigner cette fonction à un bouton, utilisez RBRControls.
 
-## Comment je réinitialise la vue en VR ?
+## Comment déplacer mon siège ?
 
-- Assigner une touche via `Options -> Plugins -> RBR Controls -> Page 2 -> Reset VR view`
+- Assignez un ou plusieurs boutons au déplacement du siège dans RBRControls.
 
-## Comment je déplace mon siège ?
+## Les textes des menus de RBR sont absents
 
-- Activer la pause avant le décompte 3-2-1 dans la page `Controls` du launcher RSF pour avoir le temps d'ajuster la position du siège avant le début de la spéciale.
-- Ouvrir RBR et aller dans stage.
-- Ouvrir le plugin PaceNote avec un double clic droit de la souris sur la fenêtre RBR. Déplacer le siège, cliquer sur sauvegarder et fermer la page avec le `X` dans le coin haut droit.
+- Augmentez la résolution 2D à 800×600 ou plus.
 
-## Comment j'acive le filtre anisotropic ?
+## Le jeu s’affiche toujours sur un « écran » dans l’environnement VR
 
-Le launcher RSF ne montre pas l'option pour modifier le filtre anisotropic. Il peut être changé  en modifiant `dxvk.conf` manuellement :
+- Les menus peuvent s’afficher sur un écran virtuel. Si la spéciale s’affiche
+  elle aussi sur cet écran, vérifiez que l’environnement d’exécution VR
+  est correctement installé.
 
-- `d3d9.samplerAnisotropy` Utiliser 0, 2, 4, 8 ou 16.
+## Certaines textures scintillent ou clignotent
 
-## Il manque les textes dans les menus RBR
+- Cela peut arriver lorsque l’anticrénelage, le filtrage anisotrope ou les deux
+  sont désactivés. Augmentez le niveau du filtrage anisotrope et essayez d’augmenter
+  aussi l’anticrénelage si votre configuration le permet.
 
-- Augmenter la résolution du 2D en mettant 800x600 ou au-dessus.
+## Comment régler l’anticrénelage pour chaque spéciale ?
 
-## Le jeu est toujours affiché sur un "écran" sans l'environnement VR
+- Définissez `antiAliasing` dans une section `[gfx.<group>]` de
+  `Plugins/openRBRVR.toml` et indiquez les identifiants des spéciales dans
+  `stages`. Utilisez `antiAliasing = 0` pour le désactiver sur les spéciales
+  exigeantes. Consultez [openRBRVR.toml.sample](openRBRVR.toml.sample).
 
-- C'est normal dans les menus. Si ça arrive également lors de la conduite dans une spéciale, il faut installer SteamVR.
+## openRBRVR prend-il en charge le rendu fovéal ?
 
-## Quels paramètres graphiques je devrais utiliser ?
+- Oui, en mode OpenXR avec un environnement d’exécution qui prend en charge
+  les quatre vues ou qui est compatible avec la couche Quad-Views-Foveated
+  fournie. Activez
+  `Options -> Plugins -> openRBRVR -> OpenXR settings -> Use quad-view rendering`,
+  enregistrez les paramètres et redémarrez le jeu.
+- Pour vérifier que les quatre vues sont actives, activez `Debug information`
+  et réglez `Debug info contents` sur `All` dans `Debug settings`.
+  L’affichage de débogage indique les résolutions des vues périphériques
+  et centrales lorsque les quatre vues sont actives.
+- Pour les réglages avancés de la couche fournie, consultez la
+  [documentation de Quad-Views-Foveated](https://github.com/mbucchia/Quad-Views-Foveated/wiki/Advanced-Configuration).
 
-- Cela dépend de la configuration. J'utilise SteamVR avec une échelle à 100%, un filtre anisotropic à 16x avec les paramètres suivants dans le launcher RSF :
+## Le plugin fonctionne-t-il sous Linux ?
 
-![Example settings](img/example_settings.png)
-
-## Il y a des scintillement et/ou des vacillements avec certaines textures
-
-- Cela peut arriver si il n'y a pas d'Anti-Aliasing et/ou de filtre anisotropic. Essayer d'augmenter le filtre anisotropic et l'Anti-Aliasing si votre configuration le permet.
+- Le [guide de configuration sous Linux](linux.md) décrit une configuration
+  qui a fonctionné avec openRBRVR 2.2.2.

@@ -2,63 +2,50 @@
 
 [🇬🇧](README.md) - [🇨🇿](README_CZ.md) - [🇫🇷](README_FR.md)
 
-![openRBRVR logo](img/openRBRVR.png)
+![Logo openRBRVR](img/openRBRVR.png)
 
-Open source VR plugin pro Richard Burns Rally.
-
-## Vlastnosti
-
-- Celkový výkon se zdá být proti RBRVR v některých etapách o dost lepší a v
-  jiných podobný.
-- Obraz je viditelně "čistější" s openRBRVR při stejném rozlišení v porovnání s
-  RBRVR.
-- Vulkan backend přes dxvk ([fork](https://github.com/TheIronWolfModding/dxvk)
-  od TheIronWolf, který přidává podporu D3D9 VR.
-- PaceNote plugin UI funguje správně.
-- Gaugerplugin taky funguje (má ale dopad na výkon).
-- Podporuje jak OpenXR, tak OpenVR.
+VR plugin s otevřeným zdrojovým kódem pro Richard Burns Rally.
 
 ## Návod na instalaci
 
-Plugin nainstalujte pomocí oficiálního [RSF](https://rallysimfans.hu)
-instalátoru.
-
-Chcete-li nainstalovat novější verzi, než která je k dispozici v instalátoru
-RSF, stáhněte si nejnovější verzi a překopírujte soubory do hlavního adresáře 
-hry RBR a přepište stávající soubory. Ujistěte se, že v RSF Launcheru máte 
-povolenou Virtuální Realitu a openRBRVR, když děláte ruční instalaci nové
-verze pluginu.
+Plugin lze nainstalovat pomocí oficiálního instalátoru [RSF](https://rallysimfans.hu).
 
 ## Nastavení
 
-Nastavení pluginu můžete změnit ve hře v `Options -> Plugins -> openRBRVR`
-respektivě `Nastavení -> Plugins -> openRBRVR` a jeho nastavení naleznete v
-souboru `Plugins/openRBRVR.toml`
+Nastavení pluginu můžete změnit v nabídce `Options -> Plugins -> openRBRVR`
+a z téže nabídky ho uložit do souboru `Plugins/openRBRVR.toml`.
 
 ## Často kladené dotazy
 
-- Naleznete v [FAQ](https://github.com/Detegr/openRBRVR/blob/master/FAQ_CZ.md).
+- Viz [FAQ](https://github.com/Detegr/openRBRVR/blob/master/FAQ_CZ.md).
 
-## Pokyny pro sestavení
+## Pokyny pro sestavení (pouze pro vývojáře)
 
-Projekt používá CMake a je vyvíjen ve Visual Studiu 2022 community edition,
-který má podporu CMake zabudovanou v sobě.
+Nainstalujte [Zig 0.16.0](https://ziglang.org/download/0.16.0/zig-x86_64-windows-0.16.0.zip)
+a přidejte `glslangValidator` do proměnné `PATH` pro kompilaci shaderů DXVK.
+Příkaz `zig build` sestaví plugin a jeho knihovnu `d3d9.dll` a uloží soubory
+do adresáře `zig-out`.
 
-Pro vytvoření d3d9.dll, zkompilujte `dxvk` použitím mesonu. Používám parametry:
-`meson setup --backend=vs2022 --build_type=release`
+Pro sestavení vydávané verze použijte `zig build --release=fast`. Pro instalaci
+přímo do adresáře RBR použijte `zig build --release=fast --prefix "/path/to/RBR"`.
+
+Přiložený `Makefile` usnadňuje spouštění těchto příkazů.
+
+Příkazem `zig build cdb` vygenerujete soubor `compile_commands.json` pro
+jazykové servery C++.
 
 ## Poděkování
 
-- [Kegetys](https://www.kegetys.fi/) za RBRVR (ukázání, že je to možné udělat)
-- [TheIronWolf](https://github.com/TheIronWolfModding) za zahrnutí VR podpory
-  pro D3D9 do dxvk.
-- Towerbrah za nápad implementovat VR podporu použitím forku od TheIronWolfa a
-  za pomoc s debuggingem problémů s RBRHUD+RBRRX.
-- [mika-n](https://github.com/mika-n) za open sourcing
-  [NGPCarMenu](https://github.com/mika-n/NGPCarMenu) a spolupráci na začlenění
-  pluginu do RSF a RBRControls.
+- [Kegetys](https://www.kegetys.fi/) za RBRVR, který ukázal, že je to možné.
+- [TheIronWolf](https://github.com/TheIronWolfModding) za přidání podpory VR
+  pro D3D9 do DXVK.
+- Towerbrah za nápad použít fork od TheIronWolfa k implementaci podpory VR
+  a za pomoc při ladění problémů s RBRHUD a RBRRX.
+- [mika-n](https://github.com/mika-n) za zveřejnění zdrojového kódu
+  [NGPCarMenu](https://github.com/mika-n/NGPCarMenu) a za spolupráci na zajištění
+  kompatibility pluginu s RSF a RBRControls.
 
 ## Licence
 
-Licensed under Mozilla Public License 2.0 (MPL-2.0). Source code for all
-derived work must be disclosed.
+Plugin je licencován pod Mozilla Public License 2.0 (MPL-2.0). Zdrojový kód
+všech odvozených děl musí být zveřejněn.

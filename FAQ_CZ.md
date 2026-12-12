@@ -4,120 +4,93 @@
 
 ## Plugin se nespustí
 
-### Direct3DCreateVR is missing
+### Nekompatibilní d3d9.dll
 
-![Direct3DCreateVR missing](img/d3dcreatevr.png)
-
-Soubor `d3d9.dll` není z openRBRVR pluginu. RSF launcher někdy špatně prohodí soubory.
-Pro vyřešení problému zkuste následující postup:
-
-- Ukončete RBR
-- Změňte nastavení VR pluginu na RBRVR a pak zpět na openRBRVR (pokud máte oba nainstalovaný).
-
-Pokud to nepomůže, zkuste následující kroky:
-
-- Ukončete RBR
-- Vypněte VR mód v RSF launcheru a ujistěte se, že 2D fullscreen mód je nastaven na "Normal" a NE na "Vulkan".
-- Zavřete RSF launcher a spusťte RSF instalátor a vyberte "Update Existing Installation" (nezapomeňte zaškrtnout RBRVR i openRBRVR plugin v seznamu).
-
-### Hra hned spadne na plochu (desktop)
-
-- Pokud máte Light plugin, tak se ujistěte, že ho máte zakázaný. openRBRVR není s tímto pluginem kompatibilní.
-- Jestli používáte openXR, tak se ujistětem že je váš headset podporován.
+Soubor `d3d9.dll` v adresáři RBR musí pocházet z distribučního archivu openRBRVR.
+Ukončete RBR a přeinstalujte openRBRVR nebo rozbalte archiv do adresáře RBR
+a nahraďte soubor `d3d9.dll`. V RSF Launcheru zapněte virtuální realitu
+a vyberte openRBRVR.
 
 ## Můžu použít OpenXR místo OpenVR/SteamVR?
 
-OpenXR je podporován u headsetů, které mají dostupný 32-bit OpenXR runtime.
-V následující tabulce se můžete podívat jestli ho váš headset podporuje:
+Ano. Richard Burns Rally je 32bitová aplikace, takže aktivní běhové prostředí
+OpenXR musí podporovat 32bitové aplikace i vaše VR brýle. SteamVR přidalo
+podporu 32bitového OpenXR ve verzi 2.17. Pokud ji chcete využít, v nastavení
+SteamVR zvolte SteamVR jako běhové prostředí OpenXR.
+Viz [poznámky společnosti Valve k vydání SteamVR 2.17](https://steamcommunity.com/games/250820/announcements/detail/679635225181946199).
 
-| Výrobce      | Runtime                                                                    | Podpora     | Komentář                                                                    |
-| ------------ | -------------------------------------------------------------------------- | ----------- | --------------------------------------------------------------------------- |
-| Pimax        | [Pimax-OpenXR](https://github.com/mbucchia/Pimax-OpenXR)                   | ✅          |                                                                             |
-| Oculus       | Oculus OpenXR or [VDXR](https://github.com/mbucchia/VirtualDesktop-OpenXR) | ✅          |                                                                             |
-| Pico         | [VDXR](https://github.com/mbucchia/VirtualDesktop-OpenXR)                  | ✅          |                                                                             |
-| Reverb       | WMR                                                                        | ✅          |                                                                             |
-| Valve        | SteamVR OpenXR                                                             | ⛔          | Nemá podporu 32-bit runtime                                                 |
-| Varjo        | Varjo OpenXR                                                               | ⛔          | Nemá podporu 32-bit runtime                                                 |
+## Můžu v kokpitu vidět své ruce?
 
-OpenXR runtime zapnete v `Options (Nastavení) -> Plugins -> openRBRVR -> VR runtime` nebo editací `openRBRVR.toml`
-a upravením řádku `runtime = 'openxr'`.
+Zobrazení sledovaných rukou je k dispozici v režimu OpenXR, pokud běhové
+prostředí podporuje `XR_EXT_hand_tracking`. Zapněte
+`Options -> Plugins -> openRBRVR -> OpenXR settings -> Use hand tracking`
+a uložte nastavení pluginu, nebo použijte následující nastavení v souboru
+`Plugins/openRBRVR.toml`.
 
-## OpenComposite chyba: unsupported apptype
+```toml
+runtime = 'openxr'
 
-openRBRVR má nativní podporu OpenXR implementace. OpenComposite proto není vyžadován.
-Pokud chcete spustit openRBRVR v OpenXR modu, zkuste toto nastavení:
-V nastavení OpenComposite switcheru zakažte `RichardBurnsRally_SSE.exe` v `SteamVR` modu.
+[OpenXR]
+handTracking = true
+```
 
-Případně kompletně odstraňte OpenComposite instalaci ze systému.
+### Quest 3 s Virtual Desktopem (VDXR)
 
-## Moje FPS jsou horší než v RBRVR pluginu
+- V nastavení VR brýlí zapněte **Hands and body tracking**.
+- V aplikaci Virtual Desktop ve VR brýlích zapněte **Forward tracking data to PC**
+  v části **Streaming** a **Hand Tracking** v části **Input**.
 
-- Ujistěte se, že nemáte nastavenou hodnotu anti-aliasingu moc vysoko. Obvykle je hodnota 4x SRS nejvyšší
-  jakou dokáže počítač zvládnout (hodně záleží na PC sestavě a použitém VR). U většiny systémů
-  použijte hodnotu 2x SRS, případně anti-aliasing úplně vypněte.
-- Pokud nepotřebujete co-driver mod (bonnet camera desktop window mode), tak se podívejte do
-  `Options (Nastavení) -> Plugins -> openRBRVR -> Desktop window settings -> Desktop window mode` 
-  a použijte `VR view` nebo `Off` pro dosažení více fps.
-- Pokud používáte RBRHUD, tak můžete narazit na auta, která používají dva RBRHUD konfigurační soubory.
-  Díky tomu může být výkon ve VR až o 30% horší než bez RBRHUDu. Proto přejmenujte nebo smažte soubor `config2.ini`
-  z `Plugins/RBRHUD/Gauges/carname`.  
+## Chyba OpenComposite „unsupported apptype“
 
-## Jak resetovat (vycentrovat) obraz ve VR?
+V přepínači běhového prostředí OpenComposite nastavte pro
+`RichardBurnsRally_SSE.exe` režim `SteamVR`. Tím vypnete OpenComposite pro RBR
+a openRBRVR bude moci použít vlastní implementaci OpenXR.
 
-- Nastavte si tlačítko přes `Options (Nastavení) -> Plugins -> RBR Controls -> Page 2 -> Reset VR view`
+## Jak znovu vycentruju obraz ve VR?
 
-## Jak si můžu posunout sedačku/pohled?
+- Vyberte `Options -> Plugins -> openRBRVR -> Recenter VR view`.
+- Pokud chcete tuto funkci přiřadit k tlačítku, použijte RBRControls.
 
-- V RSF launcheru klikněte na `Controls` respektivě `Ovládání` a  
-  povolte `3-2-1 countdown pause` respektivě `Odpočítávání 3-2-1 pozastaveno` díky čemuž získáte čas na
-  nastavení pohledu před startem RZety.
-- Před startem RZety otevřete PaceNote plugin dvojklikem pravým tlačítkem myši v okně hry a pohled si nastavte.
-  Nezapomeňte si polohu uložit kliknutím na tlačítko `Save` respektivě `Uložit` a zavřete okno s nastavením
-  kliknutím na `X` v pravém horním rohu.
-  
-## Jak si zapnu anizotropního filtrování?
+## Jak si můžu posunout sedačku?
 
-RSF Launcher nezobrazuje nastavení pro jeho změnu, proto musíte ručně změnit
-soubor `dxvk.conf` přidáním/přepsáním řádku:
-`d3d9.samplerAnisotropy = `
+- Přiřaďte tlačítka pro posun sedačky v RBRControls.
 
-Použitelné hodnoty: 0, 2, 4, 8 nebo 16
+## V nabídkách RBR chybí text
 
-## Texty v menu ve hře nejsou vidět
+- Zvyšte 2D rozlišení na 800×600 nebo vyšší.
 
-- Zvyšte 2D rozlišení na 800x600 nebo větší.
+## Hra se ve VR pořád zobrazuje na „obrazovce“
 
-## Hru vidíte vždy jakoby na obrazovce a ne ve 3D v brýlích
+- Nabídky se mohou zobrazovat na virtuální obrazovce. Pokud se na ní zobrazuje
+  i rychlostní zkouška, zkontrolujte správnou instalaci běhového prostředí VR.
 
-- Tohle chování je standardně nastaveno pro menu. Pokud se to děje i při jízdě, tak nainstalujte SteamVR.
+## Některé textury se chvějí nebo problikávají
 
-## Jaké nastavení grafiky mám použít?
+- Může k tomu docházet při vypnutém vyhlazování hran, anizotropním filtrování
+  nebo při vypnutí obou funkcí. Zvyšte úroveň anizotropního filtrování, a pokud
+  to výkon počítače dovolí, zkuste zvýšit i úroveň vyhlazování hran.
 
-- Hodně záleží na vaší PC sestavě. Používám SteamVR render resolution na 100% a anizotropní filtrování na 16x
-s tímto nastavením v RSF launcheru:
+## Jak nastavím vyhlazování hran pro jednotlivé rychlostní zkoušky?
 
-![Příklad nastavení](img/example_settings.png)
+- V souboru `Plugins/openRBRVR.toml` nastavte `antiAliasing` v sekci
+  `[gfx.<group>]` a v položce `stages` uveďte ID rychlostních zkoušek. Pro
+  náročné zkoušky můžete vyhlazování vypnout nastavením `antiAliasing = 0`.
+  Viz [openRBRVR.toml.sample](openRBRVR.toml.sample).
 
-## U některých textur vidím jejich problikávání
+## Podporuje openRBRVR foveované vykreslování?
 
-- K tomu dochází bez zapnutého Anti-Aliasingu a/nebo anizotropního filtrování. Zvyšte
-  anizotropní filtrování a potom i anti-aliasing, pokud to vaše PC utáhne.
+- Ano, v režimu OpenXR s běhovým prostředím, které podporuje čtyři pohledy
+  nebo funguje s přibalenou vrstvou Quad-Views-Foveated. Zapněte
+  `Options -> Plugins -> openRBRVR -> OpenXR settings -> Use quad-view rendering`,
+  uložte nastavení a restartujte hru.
+- Chcete-li ověřit, že jsou čtyři pohledy aktivní, zapněte `Debug information`
+  a v nabídce `Debug settings` nastavte `Debug info contents` na `All`.
+  Když jsou čtyři pohledy aktivní, překryvná vrstva zobrazuje rozlišení
+  periferních i centrálních pohledů.
+- Podrobnosti o pokročilém nastavení přibalené vrstvy najdete v
+  [dokumentaci Quad-Views-Foveated](https://github.com/mbucchia/Quad-Views-Foveated/wiki/Advanced-Configuration).
 
-## Jak nastavím anti-aliasing pro jednotlivé tratě?
+## Funguje plugin na Linuxu?
 
-- Nejlepší je nastavit základní vyhlazování v RSF launcheru na 2x SRS nebo 4x SRS
-a potom v sekci `[gfx]` snížit tuto hodnotu (například u náročných tratí) nastavením na 0.
-Příklad neleznete v souboru `openRBRVR.toml.sample`.
-
-## Podporuje openRBRVR foveated rendering?
-
-- Ano. U všech headsetů [podporujících 32-bit OpenXR](https://github.com/Detegr/openRBRVR/blob/master/FAQ.md#can-i-use-openxr-instead-of-openvrsteamvr).
-  Musíte povolit quad view rendering z `Options (Nastavení) -> Plugins ->
-  openRBRVR -> OpenXR settings -> Use quad-view rendering`
-- Po nainstalování a spuštění hry se můžete podívat na Debug informace
-  (`Options (Nastavení) -> Plugins -> openRBRVR -> Debug settings -> Debug
-  information`) jestli zobrazují dvě rozdílná rozlišení pro peripheral a focus pohledy.
-- Foveated rendering používá open source OpenXR layer, který se stará o všechnu těžkou práci.
-  Informace o dalším nastavení a jemném doladění naleznete na 
-  [Quad-Views-Foveated layer
-  documentation](https://github.com/mbucchia/Quad-Views-Foveated/wiki/Advanced-Configuration)
+- [Návod pro Linux](linux.md) popisuje konfiguraci, která fungovala
+  s openRBRVR 2.2.2.
