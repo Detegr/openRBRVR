@@ -3,6 +3,16 @@
 #include "Dx.hpp"
 #include "Globals.hpp"
 
+// VR_IVRSystem_FnTable in Valve's OpenVR API
+// The stdcall functions avoid the GNU/MSVC x86 mismatch for C++ methods that return matrices by value.
+struct OpenVRSystemFnTable {
+    void (__stdcall* GetRecommendedRenderTargetSize)(uint32_t* width, uint32_t* height);
+    vr::HmdMatrix44_t (__stdcall* GetProjectionMatrix)(vr::EVREye eye, float z_near, float z_far);
+    void (__stdcall* GetProjectionRaw)(vr::EVREye eye, float* left, float* right, float* top, float* bottom);
+    bool (__stdcall* ComputeDistortion)(vr::EVREye eye, float u, float v, vr::DistortionCoordinates_t* coordinates);
+    vr::HmdMatrix34_t (__stdcall* GetEyeToHeadTransform)(vr::EVREye eye);
+};
+
 static constexpr std::string vr_compositor_error_str(vr::VRCompositorError e)
 {
     switch (e) {
@@ -37,7 +47,7 @@ static constexpr std::string vr_compositor_error_str(vr::VRCompositorError e)
     }
 }
 
-constexpr M4 OpenVR::get_projection_matrix(RenderTarget eye, float z_near, float z_far, bool reverse_z)
+M4 OpenVR::get_projection_matrix(RenderTarget eye, float z_near, float z_far, bool reverse_z)
 {
     vr::HmdMatrix44_t mat = hmd->GetProjectionMatrix(static_cast<vr::EVREye>(eye), z_near, z_far);
 
@@ -119,9 +129,14 @@ OpenVR::OpenVR()
     }
 
     vr::EVRInitError e = vr::VRInitError_None;
-    hmd = vr::VR_Init(&e, vr::VRApplication_Scene);
-    if (!hmd || e != vr::VRInitError_None) {
+    if (!vr::VR_Init(&e, vr::VRApplication_Scene) || e != vr::VRInitError_None) {
         throw std::runtime_error(std::format("VR init failed: {}", vr::VR_GetVRInitErrorAsEnglishDescription(e)));
+    }
+
+    hmd = static_cast<const OpenVRSystemFnTable*>(vr::VR_GetGenericInterface("FnTable:IVRSystem_022", &e));
+    if (!hmd || e != vr::VRInitError_None) {
+        vr::VR_Shutdown();
+        throw std::runtime_error(std::format("Could not initialize OpenVR system function table: {}", vr::VR_GetVRInitErrorAsEnglishDescription(e)));
     }
 
     compositor = vr::VRCompositor();

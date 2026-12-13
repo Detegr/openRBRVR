@@ -3,15 +3,17 @@
 #include "Config.hpp"
 #include "VR.hpp"
 
+struct OpenVRSystemFnTable;
+
 class OpenVR : public VRInterface {
 private:
-    vr::IVRSystem* hmd;
+    const OpenVRSystemFnTable* hmd;
     vr::IVRCompositor* compositor;
     vr::TrackedDevicePose_t poses[vr::k_unMaxTrackedDeviceCount];
     vr::Texture_t openvr_texture[2];
     D3D9_TEXTURE_VR_DESC dxvk_texture[2];
 
-    constexpr M4 get_projection_matrix(RenderTarget eye, float z_near, float z_far, bool reverse_z);
+    M4 get_projection_matrix(RenderTarget eye, float z_near, float z_far, bool reverse_z);
 
 public:
     OpenVR();
