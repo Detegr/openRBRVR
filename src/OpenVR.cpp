@@ -37,9 +37,29 @@ static constexpr std::string vr_compositor_error_str(vr::VRCompositorError e)
     }
 }
 
+// The OpenVR runtime (vrclient.dll) is built with MSVC. For a virtual method that returns a struct by value
+// MSVC's thiscall passes `this` in ecx and the hidden return pointer as the first stack argument. clang's
+// x86-windows-gnu target (Itanium ABI) puts the return pointer in ecx and `this` on the stack instead, so a
+// plain `hmd->GetEyeToHeadTransform(eye)` makes the runtime treat `this` as the return buffer and write the
+// returned matrix over the IVRSystem object (including its vtable pointer). Older SteamVR builds happened to
+// tolerate that, the December 2026 one does not and the game crashes on the second call.
+// Call such methods through the vtable with the MSVC convention spelled out.
+template <typename Ret, typename Self, typename... Args>
+static Ret call_msvc_sret(Self* self, size_t vtable_index, Args... args)
+{
+    using Fn = void(__attribute__((thiscall)) *)(Self*, Ret*, Args...);
+    Ret ret;
+    reinterpret_cast<Fn>((*reinterpret_cast<void***>(self))[vtable_index])(self, &ret, args...);
+    return ret;
+}
+
+// Slots of the struct-returning methods in vr::IVRSystem (counted from the declaration order in openvr.h)
+static constexpr size_t ivrsystem_get_projection_matrix = 1;
+static constexpr size_t ivrsystem_get_eye_to_head_transform = 4;
+
 constexpr M4 OpenVR::get_projection_matrix(RenderTarget eye, float z_near, float z_far, bool reverse_z)
 {
-    vr::HmdMatrix44_t mat = hmd->GetProjectionMatrix(static_cast<vr::EVREye>(eye), z_near, z_far);
+    vr::HmdMatrix44_t mat = call_msvc_sret<vr::HmdMatrix44_t>(hmd, ivrsystem_get_projection_matrix, static_cast<vr::EVREye>(eye), z_near, z_far);
 
     auto ret = M4(
         { mat.m[0][0], mat.m[1][0], mat.m[2][0], mat.m[3][0] },
@@ -131,8 +151,8 @@ OpenVR::OpenVR()
     }
     compositor->SetTrackingSpace(vr::ETrackingUniverseOrigin::TrackingUniverseSeated);
 
-    eye_pos[LeftEye] = glm::inverse(m4_from_steamvr_matrix(hmd->GetEyeToHeadTransform(static_cast<vr::EVREye>(LeftEye))));
-    eye_pos[RightEye] = glm::inverse(m4_from_steamvr_matrix(hmd->GetEyeToHeadTransform(static_cast<vr::EVREye>(RightEye))));
+    eye_pos[LeftEye] = glm::inverse(m4_from_steamvr_matrix(call_msvc_sret<vr::HmdMatrix34_t>(hmd, ivrsystem_get_eye_to_head_transform, static_cast<vr::EVREye>(LeftEye))));
+    eye_pos[RightEye] = glm::inverse(m4_from_steamvr_matrix(call_msvc_sret<vr::HmdMatrix34_t>(hmd, ivrsystem_get_eye_to_head_transform, static_cast<vr::EVREye>(RightEye))));
 }
 
 void OpenVR::set_render_context(const std::string& name)
