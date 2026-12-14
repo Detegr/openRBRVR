@@ -103,6 +103,7 @@ struct Config {
     bool perf_log = false;
     bool perf_log_detail = false;
     bool perf_log_gpu_sampler = false;
+    bool perf_log_gpu_segments = false;
     bool render_pausemenu_3d = true;
     bool render_prestage_3d = false;
     bool render_replays_3d = false;
@@ -152,6 +153,7 @@ struct Config {
         perf_log = rhs.perf_log;
         perf_log_detail = rhs.perf_log_detail;
         perf_log_gpu_sampler = rhs.perf_log_gpu_sampler;
+        perf_log_gpu_segments = rhs.perf_log_gpu_segments;
         render_pausemenu_3d = rhs.render_pausemenu_3d;
         render_prestage_3d = rhs.render_prestage_3d;
         render_replays_3d = rhs.render_replays_3d;
@@ -202,6 +204,7 @@ struct Config {
             && perf_log == rhs.perf_log
             && perf_log_detail == rhs.perf_log_detail
             && perf_log_gpu_sampler == rhs.perf_log_gpu_sampler
+            && perf_log_gpu_segments == rhs.perf_log_gpu_segments
             && debug_mode == rhs.debug_mode
             && render_pausemenu_3d == rhs.render_pausemenu_3d
             && render_prestage_3d == rhs.render_prestage_3d
@@ -268,6 +271,7 @@ struct Config {
             { "perfLog", perf_log },
             { "perfLogDetail", perf_log_detail },
             { "perfLogGpuSampler", perf_log_gpu_sampler },
+            { "perfLogGpuSegments", perf_log_gpu_segments },
             { "renderPauseMenu3d", render_pausemenu_3d },
             { "renderPreStage3d", render_prestage_3d },
             { "renderReplays3d", render_replays_3d },
@@ -372,6 +376,7 @@ struct Config {
         cfg.perf_log = parsed["perfLog"].value_or(false);
         cfg.perf_log_detail = parsed["perfLogDetail"].value_or(false);
         cfg.perf_log_gpu_sampler = parsed["perfLogGpuSampler"].value_or(false);
+        cfg.perf_log_gpu_segments = parsed["perfLogGpuSegments"].value_or(false);
         cfg.render_pausemenu_3d = parsed["renderPauseMenu3d"].value_or(true);
         cfg.render_prestage_3d = parsed["renderPreStage3d"].value_or(false);
         cfg.render_replays_3d = parsed["renderReplays3d"].value_or(false);

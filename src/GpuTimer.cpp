@@ -98,9 +98,10 @@ float GpuTimer::get_elapsed()
     }
 
     state = State::Idle;
-    if (disjoint || freq == 0 || end <= start) {
+    // A timestamp of 0 was never written (seen with DXVK when several timestamp queries are in flight),
+    // and no frame takes a second on the GPU
+    if (disjoint || freq == 0 || start == 0 || end <= start || end - start > freq) {
         return 0.0f;
     }
-
     return float(end - start) / float(freq);
 }

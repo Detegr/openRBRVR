@@ -14,6 +14,7 @@ In `openRBRVR.toml`:
 perfLog = true            # one summary record per run
 perfLogDetail = false     # additionally a per-second CSV for each run
 perfLogGpuSampler = false # additionally sample the GPU state with nvidia-smi (NVIDIA only)
+perfLogGpuSegments = false # additionally split the GPU time into segments (OpenXR, experimental)
 ```
 
 Both can also be toggled in the plugin menu ("Performance log", "Performance log detail"), saved with
@@ -56,7 +57,10 @@ false (some runtimes always report that, so it can be meaningless).
 
 Percentiles come from fixed size histograms (0.05 ms bins up to 102.4 ms), the maximum and mean are exact.
 
-### Where the GPU time goes (OpenXR)
+### Where the GPU time goes (OpenXR, `perfLogGpuSegments`)
+
+Experimental. With DXVK some timestamp queries return 0 (never written) when more of them are in flight;
+such frames are skipped and counted in `gpu_seg_invalid`, and the main GPU time ignores them too.
 
 Extra timestamp queries split the GPU time of a frame into segments (`gpu_<segment>_*`):
 
