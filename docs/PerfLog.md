@@ -172,3 +172,18 @@ Runs that were retired before the first split are not stored by RaceStat and sta
 * At the start of a run three small config files are read and hashed.
 * At the end of a run the records are written synchronously, together with a parse of `Maps/Tracks.ini`
   for the stage name. This happens once per run, outside of driving.
+
+## Comparing settings across different stages
+
+`tools/perflog_analyze.py` compares runs even when every run is a different stage. It fits the GPU time
+of each driving second against the draw calls (`perfLogDetail`), groups runs by the settings that differ
+between their config snapshots, and estimates the GPU cost of each setting change at equal draw calls:
+
+```
+python tools/perflog_analyze.py Plugins/openRBRVR/perf            # markdown report
+python tools/perflog_analyze.py Plugins/openRBRVR/perf --json     # for scripts and agents
+```
+
+Settings that always changed together are reported as one combined change; change one setting at a time
+(or collect more runs) to separate them. Draw calls are only a rough measure of the stage load: with
+high render resolutions the GPU time is mostly per pixel, so stage-specific costs remain in the estimate.
