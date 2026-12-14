@@ -136,6 +136,22 @@ namespace rbr {
         return g::current_stage_id;
     }
 
+    bool get_car_progress(CarProgress& out)
+    {
+        const auto car_info = *reinterpret_cast<uintptr_t*>(CAR_INFO_ADDR);
+        if (!car_info) {
+            return false;
+        }
+        const auto f = [car_info](uintptr_t offset) { return *reinterpret_cast<const float*>(car_info + offset); };
+        out.speed_kmh = f(0x0C);
+        out.dist_from_start_m = f(0x20);
+        out.dist_travelled_m = f(0x24);
+        out.dist_to_finish_m = f(0x28);
+        out.stage_progress = f(0x13C);
+        out.race_time_s = f(0x140);
+        return true;
+    }
+
     bool is_rendering_3d()
     {
         return g::is_rendering_3d;

@@ -28,6 +28,17 @@ namespace rbr {
     GameMode get_game_mode();
     uint32_t get_current_stage_id();
 
+    // Position of the car on the stage, read from the game's car info struct (offsets from the RBR plugin SDK)
+    struct CarProgress {
+        float speed_kmh = 0.0f;
+        float dist_from_start_m = 0.0f;
+        float dist_travelled_m = 0.0f;
+        float dist_to_finish_m = 0.0f;
+        float stage_progress = 0.0f;
+        float race_time_s = 0.0f;
+    };
+    bool get_car_progress(CarProgress& out);
+
     bool is_rendering_3d();
     bool is_using_cockpit_camera();
     bool is_car_texture(IDirect3DBaseTexture9* tex);

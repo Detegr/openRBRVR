@@ -71,10 +71,11 @@ namespace perflog {
         struct Entry {
             float ms = 0.0f;
             float t = 0.0f;
+            float m = -1.0f; // distance from the start, -1 if unknown
         };
         std::array<Entry, count> entries {};
 
-        void add(float ms, float t)
+        void add(float ms, float t, float m)
         {
             if (ms <= entries.back().ms) {
                 return;
@@ -84,7 +85,7 @@ namespace perflog {
                 entries[i] = entries[i - 1];
                 i--;
             }
-            entries[i] = { ms, t };
+            entries[i] = { ms, t, m };
         }
 
         std::string str() const
@@ -92,7 +93,11 @@ namespace perflog {
             std::string out;
             for (const auto& e : entries) {
                 if (e.ms > 0.0f) {
-                    out += std::format("{}{:.1f}s={:.1f}ms", out.empty() ? "" : ";", e.t, e.ms);
+                    out += std::format("{}{:.1f}s", out.empty() ? "" : ";", e.t);
+                    if (e.m >= 0.0f) {
+                        out += std::format("@{:.0f}m", e.m);
+                    }
+                    out += std::format("={:.1f}ms", e.ms);
                 }
             }
             return out;
@@ -125,6 +130,7 @@ namespace perflog {
         uint32_t gpu_samples;
         float draws_mean;
         std::array<float, seg_count> seg_mean;
+        rbr::CarProgress progress;
     };
 
     // Timestamp queries for the GPU segments. A small ring of frames so that reading the results
@@ -218,6 +224,8 @@ namespace perflog {
         float last_gpu_ms = 0.0f;
         Histogram cpu, gpu, frame, interval, wait, present;
         Worst worst_frame, worst_interval;
+        rbr::CarProgress progress {};
+        bool has_progress = false;
 
         bool prev_valid = false;
         clock::time_point prev_frame_start;
@@ -731,6 +739,7 @@ namespace perflog {
                     }
                     return m;
                 }(),
+                .progress = run.progress,
             });
         }
         run.sec_draws = 0;
@@ -797,8 +806,10 @@ namespace perflog {
         const auto frame_ms = std::max(s.cpu_ms, r.last_gpu_ms);
         r.frame.add(frame_ms);
         const auto t = drive_clock(s.frame_end);
-        r.worst_frame.add(frame_ms, t);
-        r.worst_interval.add(interval_ms, t);
+        r.has_progress = rbr::get_car_progress(r.progress) || r.has_progress;
+        const float m = r.has_progress ? r.progress.dist_from_start_m : -1.0f;
+        r.worst_frame.add(frame_ms, t, m);
+        r.worst_interval.add(interval_ms, t, m);
 
         // Frame budget: HMD display period if the runtime tells it, otherwise the highest FPS seen (like the overlay)
         const float period = g::vr->get_display_period_ms();
@@ -992,12 +1003,15 @@ namespace perflog {
             for (const auto name : seg_names) {
                 f << ",gpu_" << name << "_ms";
             }
+            f << ",speed_kmh,dist_from_start_m,dist_travelled_m,dist_to_finish_m,stage_progress,race_time_s";
             f << '\n';
             for (const auto& row : run.rows) {
                 f << std::format("{},{},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.0f}", row.t, row.frames, row.cpu_mean, row.cpu_max, row.gpu_mean, row.gpu_max, row.gpu_samples, row.draws_mean);
                 for (const auto v : row.seg_mean) {
                     f << std::format(",{:.2f}", v);
                 }
+                const auto& pr = row.progress;
+                f << std::format(",{:.1f},{:.1f},{:.1f},{:.1f},{:.4f},{:.2f}", pr.speed_kmh, pr.dist_from_start_m, pr.dist_travelled_m, pr.dist_to_finish_m, pr.stage_progress, pr.race_time_s);
                 f << '\n';
             }
             return name;
@@ -1064,6 +1078,14 @@ namespace perflog {
         f.emplace_back("duration_s", std::format("{:.1f}", duration_s));
         f.emplace_back("paused_s", std::format("{:.1f}", run.paused_s));
         f.emplace_back("driving_s", std::format("{:.1f}", drive_clock(now)));
+        // Car position when the run ended, to check the car info offsets against the stage length
+        const auto& pr = run.progress;
+        const auto num = [&](float v, const char* fmt) { return run.has_progress ? std::vformat(fmt, std::make_format_args(v)) : std::string(); };
+        f.emplace_back("end_dist_from_start_m", num(pr.dist_from_start_m, "{:.1f}"));
+        f.emplace_back("end_dist_travelled_m", num(pr.dist_travelled_m, "{:.1f}"));
+        f.emplace_back("end_dist_to_finish_m", num(pr.dist_to_finish_m, "{:.1f}"));
+        f.emplace_back("end_stage_progress", num(pr.stage_progress, "{:.4f}"));
+        f.emplace_back("end_race_time_s", num(pr.race_time_s, "{:.2f}"));
         f.emplace_back("frames", std::to_string(run.frames));
         f.emplace_back("render_context", run.context);
         f.emplace_back("res_left", std::format("{}x{}", run.res[LeftEye][0], run.res[LeftEye][1]));
