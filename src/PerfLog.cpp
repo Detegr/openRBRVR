@@ -226,6 +226,11 @@ namespace perflog {
         Worst worst_frame, worst_interval;
         rbr::CarProgress progress {};
         bool has_progress = false;
+        float start_pos_m = -1.0f;
+        bool finished = false;
+        float finished_at_s = 0.0f;
+        float finish_time_s = 0.0f;
+        float finish_pos_m = 0.0f;
 
         bool prev_valid = false;
         clock::time_point prev_frame_start;
@@ -750,9 +755,26 @@ namespace perflog {
         run.sec_cpu_max = run.sec_gpu_max = 0;
     }
 
+    void on_stage_finished(float finish_time_s)
+    {
+        if (!run.active || run.finished) {
+            return;
+        }
+        run.finished = true;
+        run.finished_at_s = drive_clock(clock::now());
+        run.finish_time_s = finish_time_s;
+        if (run.has_progress) {
+            run.finish_pos_m = run.progress.dist_from_start_m;
+        }
+        flush_second();
+    }
+
     void on_frame(const FrameSample& s)
     {
         auto& r = run;
+        if (r.finished) {
+            return;
+        }
         const bool has_gpu = s.gpu_ms > 0.0f;
         const float interval_ms = r.prev_valid ? std::chrono::duration<float, std::milli>(s.frame_start - r.prev_frame_start).count() : 0.0f;
         r.prev_valid = true;
@@ -807,6 +829,9 @@ namespace perflog {
         r.frame.add(frame_ms);
         const auto t = drive_clock(s.frame_end);
         r.has_progress = rbr::get_car_progress(r.progress) || r.has_progress;
+        if (r.has_progress && r.start_pos_m < 0.0f) {
+            r.start_pos_m = r.progress.dist_from_start_m;
+        }
         const float m = r.has_progress ? r.progress.dist_from_start_m : -1.0f;
         r.worst_frame.add(frame_ms, t, m);
         r.worst_interval.add(interval_ms, t, m);
@@ -988,8 +1013,30 @@ namespace perflog {
         }
     }
 
+    // Driven length of the stage: from the start position to the finish line if the run was finished,
+    // otherwise the rounded length from Tracks.ini
+    static float stage_length_m()
+    {
+        if (run.finished && run.has_progress && run.start_pos_m >= 0.0f && run.finish_pos_m > run.start_pos_m) {
+            return run.finish_pos_m - run.start_pos_m;
+        }
+        try {
+            ini::IniFile tracks("Maps\\Tracks.ini");
+            const auto section = std::format("Map{:02}", run.stage_id);
+            if (tracks.find(section) != tracks.end()) {
+                auto it = tracks[section].find("Length");
+                if (it != tracks[section].end()) {
+                    return 1000.0f * static_cast<float>(std::atof(it->second.as<std::string>().c_str()));
+                }
+            }
+        } catch (...) {
+        }
+        return 0.0f;
+    }
+
     static std::string write_detail_file()
     {
+        const float stage_len_m = run.start_pos_m >= 0.0f ? stage_length_m() : 0.0f;
         std::tm tm {};
         gmtime_s(&tm, &run.start_time);
         char stamp[32];
@@ -1003,7 +1050,7 @@ namespace perflog {
             for (const auto name : seg_names) {
                 f << ",gpu_" << name << "_ms";
             }
-            f << ",speed_kmh,dist_from_start_m,dist_travelled_m,dist_to_finish_m,stage_progress,race_time_s";
+            f << ",speed_kmh,dist_from_start_m,dist_to_finish_m,progress_pct,race_time_s";
             f << '\n';
             for (const auto& row : run.rows) {
                 f << std::format("{},{},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.0f}", row.t, row.frames, row.cpu_mean, row.cpu_max, row.gpu_mean, row.gpu_max, row.gpu_samples, row.draws_mean);
@@ -1011,7 +1058,8 @@ namespace perflog {
                     f << std::format(",{:.2f}", v);
                 }
                 const auto& pr = row.progress;
-                f << std::format(",{:.1f},{:.1f},{:.1f},{:.1f},{:.4f},{:.2f}", pr.speed_kmh, pr.dist_from_start_m, pr.dist_travelled_m, pr.dist_to_finish_m, pr.stage_progress, pr.race_time_s);
+                const float pct = stage_len_m > 0.0f ? 100.0f * (pr.dist_from_start_m - run.start_pos_m) / stage_len_m : 0.0f;
+                f << std::format(",{:.1f},{:.1f},{:.1f},{:.1f},{:.2f}", pr.speed_kmh, pr.dist_from_start_m, pr.dist_to_finish_m, std::clamp(pct, 0.0f, 100.0f), pr.race_time_s);
                 f << '\n';
             }
             return name;
@@ -1081,11 +1129,14 @@ namespace perflog {
         // Car position when the run ended, to check the car info offsets against the stage length
         const auto& pr = run.progress;
         const auto num = [&](float v, const char* fmt) { return run.has_progress ? std::vformat(fmt, std::make_format_args(v)) : std::string(); };
-        f.emplace_back("end_dist_from_start_m", num(pr.dist_from_start_m, "{:.1f}"));
-        f.emplace_back("end_dist_travelled_m", num(pr.dist_travelled_m, "{:.1f}"));
-        f.emplace_back("end_dist_to_finish_m", num(pr.dist_to_finish_m, "{:.1f}"));
-        f.emplace_back("end_stage_progress", num(pr.stage_progress, "{:.4f}"));
+        f.emplace_back("start_dist_m", num(run.start_pos_m, "{:.1f}"));
+        f.emplace_back("end_dist_m", num(pr.dist_from_start_m, "{:.1f}"));
         f.emplace_back("end_race_time_s", num(pr.race_time_s, "{:.2f}"));
+        // Finish line crossed (HandleResults); the statistics stop there
+        f.emplace_back("finished", run.finished ? "1" : "0");
+        f.emplace_back("finished_at_s", run.finished ? std::format("{:.1f}", run.finished_at_s) : "");
+        f.emplace_back("finish_time_s", run.finished ? std::format("{:.2f}", run.finish_time_s) : "");
+        f.emplace_back("finish_dist_m", run.finished && run.has_progress ? std::format("{:.1f}", run.finish_pos_m) : "");
         f.emplace_back("frames", std::to_string(run.frames));
         f.emplace_back("render_context", run.context);
         f.emplace_back("res_left", std::format("{}x{}", run.res[LeftEye][0], run.res[LeftEye][1]));

@@ -31,11 +31,9 @@ namespace rbr {
     // Position of the car on the stage, read from the game's car info struct (offsets from the RBR plugin SDK)
     struct CarProgress {
         float speed_kmh = 0.0f;
-        float dist_from_start_m = 0.0f;
-        float dist_travelled_m = 0.0f;
-        float dist_to_finish_m = 0.0f;
-        float stage_progress = 0.0f;
-        float race_time_s = 0.0f;
+        float dist_from_start_m = 0.0f; // position along the stage, starts at the start line offset
+        float dist_to_finish_m = 0.0f;  // to the end of the stage data (stop control), not the finish line
+        float race_time_s = 0.0f;       // stage clock including penalties (e.g. call for help)
     };
     bool get_car_progress(CarProgress& out);
 

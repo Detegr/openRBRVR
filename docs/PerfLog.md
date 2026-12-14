@@ -33,6 +33,13 @@ for the stage start are not called by every launcher (they are not called with R
 other reliable source for the race clock. Use `worst_frames` / the detail file to see where in the
 run a spike happened.
 
+When the car crosses the finish line the game calls `HandleResults`; from then on frames are no longer
+counted, so the finish screen does not end up in the statistics (`finished`, `finished_at_s`,
+`finish_time_s`). The car position comes from the game's car info struct (offsets from the RBR plugin
+SDK): `dist_from_start_m` is the position along the stage (it starts at the start line offset, a few
+hundred metres), `dist_to_finish_m` the distance to the end of the stage data (beyond the finish line),
+and `race_time_s` the stage clock including penalties such as call for help.
+
 Timings are the same values the debug overlay uses:
 
 * `cpu`: time from the start of the frame (render hook) to just before `Present`
@@ -107,8 +114,11 @@ Everything is written to `Plugins/openRBRVR/perf/`, only when a run ends.
   CSV is created. If the columns change (new plugin version), the old file is renamed to
   `runs-<YYYYMMDD>-<HHMMSS>.csv` and a new one is started. `runs.jsonl` keeps all records.
 * `stage<id>-<YYYYMMDD>-<HHMMSS>.csv` (UTC start of the run): per-second rows with `perfLogDetail`:
-  `t_s,frames,cpu_mean_ms,cpu_max_ms,gpu_mean_ms,gpu_max_ms,gpu_samples,draws_mean` and the mean of each
-  GPU segment (`gpu_view_left_ms`, ...)
+  `t_s,frames,cpu_mean_ms,cpu_max_ms,gpu_mean_ms,gpu_max_ms,gpu_samples,draws_mean`, the mean of each
+  GPU segment (`gpu_view_left_ms`, ...) and the car position at the end of the second
+  (`speed_kmh,dist_from_start_m,dist_to_finish_m,progress_pct,race_time_s`). `progress_pct` is relative
+  to the start position and the finish line position (or the rounded length from `Tracks.ini` if the
+  stage was not finished)
 * `stage<id>-<YYYYMMDD>-<HHMMSS>-gpu.csv`: nvidia-smi samples with `perfLogGpuSampler`
 * `snapshots/<name>-<hash>.txt`: config file versions, see Settings
 
@@ -134,7 +144,7 @@ Everything is written to `Plugins/openRBRVR/perf/`, only when a run ends.
 | `cpu_*`, `gpu_*`, `frame_*`, `interval_*`, `wait_*`, `present_*` | `_mean_ms`, `_p50_ms`, `_p90_ms`, `_p99_ms`, `_max_ms` |
 | `gpu_samples` | number of GPU measurements |
 | `over_budget_frames/_pct`, `over_70pct_frames/_pct`, `late_frames/_pct`, `skipped_frames` | see above |
-| `worst_frames`, `worst_intervals` | the 10 slowest frames / longest frame intervals as `t=ms;...`, `t` in seconds on the driving clock |
+| `worst_frames`, `worst_intervals` | the 10 slowest frames / longest frame intervals as `t@m=ms;...`, `t` in seconds on the driving clock, `m` the position on the stage in metres |
 | `detail_file` | name of the per-second file, if any |
 
 ### Sample

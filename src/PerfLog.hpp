@@ -40,6 +40,9 @@ namespace perflog {
     // End the current run (if any) and write the records
     void end_run(const char* reason);
 
+    // The car crossed the finish line. Frames after this (finish screen) are not counted.
+    void on_stage_finished(float finish_time_s);
+
     // GPU timestamps inside a frame, to split the GPU time into segments. Each mark closes the
     // segment since the previous mark; the segment is named after the closing mark.
     // Only does something while a run is being recorded.
