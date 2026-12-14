@@ -1,4 +1,5 @@
 #include "OpenXR.hpp"
+#include "PerfLog.hpp"
 #include "Config.hpp"
 #include "Dx.hpp"
 #include "Globals.hpp"
@@ -1052,6 +1053,7 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
 
     // Finish timing the D3D9 work before acquiring and waiting for OpenXR images
     gpu_timer.end();
+    perflog::gpu_mark(perflog::GpuMark::FrameEnd);
 
     auto& left = acquire_swapchain_image(LeftEye);
     auto& right = acquire_swapchain_image(RightEye);
@@ -1380,6 +1382,7 @@ bool OpenXR::update_vr_poses()
 
     update_hands(update_poses());
     gpu_timer.begin();
+    perflog::gpu_mark(perflog::GpuMark::FrameBegin);
 
     return true;
 }

@@ -39,4 +39,28 @@ namespace perflog {
 
     // End the current run (if any) and write the records
     void end_run(const char* reason);
+
+    // GPU timestamps inside a frame, to split the GPU time into segments. Each mark closes the
+    // segment since the previous mark; the segment is named after the closing mark.
+    // Only does something while a run is being recorded.
+    enum class GpuMark {
+        FrameBegin, // opens the frame, closes nothing
+        CubeMapBegin, // closes "view_left" (left eye work before the environment cube map)
+        CubeMapEnd, // closes "cubemap"
+        LeftEnd, // closes "view_left"
+        RightEnd, // closes "view_right"
+        FocusLeftEnd, // closes "focus_left"
+        FocusRightEnd, // closes "focus_right"
+        FrameEnd, // closes "post" (2D overlays, desktop window, MSAA resolve)
+    };
+    void gpu_mark(GpuMark mark);
+
+    // Called for every indexed draw call while rendering the VR views
+    inline uint32_t draw_calls = 0;
+    inline uint64_t draw_primitives = 0;
+    inline void count_draw(uint32_t primitives)
+    {
+        draw_calls++;
+        draw_primitives += primitives;
+    }
 }

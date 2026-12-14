@@ -11,8 +11,9 @@ It is **off by default** and has no cost when off.
 In `openRBRVR.toml`:
 
 ```toml
-perfLog = true        # one summary record per run
-perfLogDetail = false # additionally a per-second CSV for each run
+perfLog = true            # one summary record per run
+perfLogDetail = false     # additionally a per-second CSV for each run
+perfLogGpuSampler = false # additionally sample the GPU state with nvidia-smi (NVIDIA only)
 ```
 
 Both can also be toggled in the plugin menu ("Performance log", "Performance log detail"), saved with
@@ -55,14 +56,57 @@ false (some runtimes always report that, so it can be meaningless).
 
 Percentiles come from fixed size histograms (0.05 ms bins up to 102.4 ms), the maximum and mean are exact.
 
+### Where the GPU time goes (OpenXR)
+
+Extra timestamp queries split the GPU time of a frame into segments (`gpu_<segment>_*`):
+
+* `view_left`: left eye (or both eyes with multiview), without the environment cube map
+* `cubemap`: environment cube map faces (rendered once per frame, during the left eye)
+* `view_right`: right eye (only without multiview)
+* `focus_left`, `focus_right`: quad view focus views (`focus_right` only without multiview)
+* `post`: everything after the last view until the frame is handed to the runtime: 2D overlays,
+  desktop window, MSAA resolve
+
+Post-processing of other plugins (RBRHUD PostFX) runs inside the game's render call, so it is part of the
+view segments. `gpu_seg_total` is the sum of the segments of a frame, `gpu_seg_dropped` counts frames whose
+results were lost (the results are read a few frames later, never waiting for the GPU).
+
+`draws_*` and `prims_*_k` count the indexed draw calls and primitives (thousands) per frame over all views.
+
+### Settings
+
+At the start of a run these files are read, and each distinct version is stored once as
+`perf/snapshots/<name>-<hash>.txt`. The run record gets the hash (`snapshot_<name>`), so two runs can be
+compared setting by setting:
+
+* `rbrhud`: `Plugins/RBRHUD/rbrhud.ini` (PostFX and rendering options)
+* `rbr`: `RichardBurnsRally.ini`
+* `openrbrvr`: `Plugins/openRBRVR.toml`
+
+The main RBRHUD options are also columns (`rbrhud_postfx_preset`, `rbrhud_postfx_aatype`, ...) and all keys
+of its `[postfx]` and `[rendering]` sections are in `rbrhud_settings`.
+
+### GPU state (`perfLogGpuSampler`)
+
+For the duration of a run `nvidia-smi` writes the GPU clocks, load, temperature, power and the active clock
+limit reasons every 500 ms to `stage<id>-<YYYYMMDD>-<HHMMSS>-gpu.csv` (local timestamps). The run record gets
+a summary (`gpu_clock_*`, `gpu_util_*`, `gpu_temp_max_c`, `gpu_power_*`, `gpu_mem_used_max_mib`).
+`gpu_clock_limited_pct` is the share of samples with a clock limit reason other than "idle",
+`gpu_clock_limit_reasons` the OR of all reasons (see `nvidia-smi --help-query-gpu`, `clocks_event_reasons`).
+The sampler is a separate process: it costs nothing in the game's frame loop and ends with the game.
+
 ## Files
 
 Everything is written to `Plugins/openRBRVR/perf/`, only when a run ends.
 
 * `runs.csv` and `runs.jsonl`: the same records, one line per run. A header line is written when the
-  CSV is created. If the columns change in a future version, move the old file away.
+  CSV is created. If the columns change (new plugin version), the old file is renamed to
+  `runs-<YYYYMMDD>-<HHMMSS>.csv` and a new one is started. `runs.jsonl` keeps all records.
 * `stage<id>-<YYYYMMDD>-<HHMMSS>.csv` (UTC start of the run): per-second rows with `perfLogDetail`:
-  `t_s,frames,cpu_mean_ms,cpu_max_ms,gpu_mean_ms,gpu_max_ms,gpu_samples`
+  `t_s,frames,cpu_mean_ms,cpu_max_ms,gpu_mean_ms,gpu_max_ms,gpu_samples,draws_mean` and the mean of each
+  GPU segment (`gpu_view_left_ms`, ...)
+* `stage<id>-<YYYYMMDD>-<HHMMSS>-gpu.csv`: nvidia-smi samples with `perfLogGpuSampler`
+* `snapshots/<name>-<hash>.txt`: config file versions, see Settings
 
 ### Columns of `runs.csv`
 
@@ -117,6 +161,10 @@ Runs that were retired before the first split are not stored by RaceStat and sta
 * Enabled: a few clock reads, counter and histogram updates per frame. No allocation, locking, string
   formatting or file I/O in the frame loop. Memory is bounded: about 50 KB of histograms, plus with
   `perfLogDetail` one row of 28 bytes per second of driving (capped at 4 hours).
-* On OpenXR the GPU timestamp queries the debug overlay uses are also issued while `perfLog` is on.
+* On OpenXR the GPU timestamp queries the debug overlay uses are also issued while `perfLog` is on, plus
+  up to 8 timestamp queries per frame for the segments. Their results are read a few frames later
+  without waiting.
+* Draw call counting: one increment per indexed draw call.
+* At the start of a run three small config files are read and hashed.
 * At the end of a run the records are written synchronously, together with a parse of `Maps/Tracks.ini`
   for the stage name. This happens once per run, outside of driving.

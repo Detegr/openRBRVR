@@ -194,7 +194,13 @@ namespace rbr {
         }
 
         g::is_rendering_cube_map = true;
+        if (g::vr_render_target) {
+            perflog::gpu_mark(perflog::GpuMark::CubeMapBegin);
+        }
         g::hooks::render_cube_map.call(world);
+        if (g::vr_render_target) {
+            perflog::gpu_mark(perflog::GpuMark::CubeMapEnd);
+        }
         g::is_rendering_cube_map = false;
     }
 

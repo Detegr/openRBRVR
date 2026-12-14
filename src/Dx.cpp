@@ -51,6 +51,13 @@ namespace dx {
             g::hooks::render.call(p);
             g::vr->render_hands(g::d3d_dev, eye);
             g::vr->finish_vr_rendering(g::d3d_dev, eye);
+            switch (eye) {
+                case LeftEye: perflog::gpu_mark(perflog::GpuMark::LeftEnd); break;
+                case RightEye: perflog::gpu_mark(perflog::GpuMark::RightEnd); break;
+                case FocusLeft: perflog::gpu_mark(perflog::GpuMark::FocusLeftEnd); break;
+                case FocusRight: perflog::gpu_mark(perflog::GpuMark::FocusRightEnd); break;
+                default: break;
+            }
         } else {
             dbg("Failed to set 3D render target");
             g::d3d_dev->SetRenderTarget(0, g::original_render_target);
@@ -522,6 +529,9 @@ namespace dx {
                 //   that well.
                 return 0;
             }
+        }
+        if (g::vr_render_target && g::cfg.perf_log) {
+            perflog::count_draw(primCount);
         }
         if (rbr::is_rendering_car() && fixedfunction::game_view && g::vr && g::vr->get_runtime_type() == OPENXR) {
             static_cast<OpenXR*>(g::vr)->capture_hand_lighting(This, *fixedfunction::game_view);
