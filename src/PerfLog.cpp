@@ -227,6 +227,7 @@ namespace perflog {
         std::array<uint64_t, seg_count> seg_frames {};
         Histogram seg_total;
         uint64_t seg_dropped = 0;
+        uint64_t seg_invalid = 0;
         uint64_t draw_frames = 0;
         uint64_t draws_sum = 0, draws_max = 0;
         uint64_t prims_sum = 0, prims_max = 0;
@@ -541,8 +542,13 @@ namespace perflog {
                 continue;
             }
             s.state = GpuProfiler::Slot::State::Free;
-            if (disjoint || freq == 0 || s.n < 2) {
-                run.seg_dropped++;
+            bool written = true;
+            for (size_t i = 0; i < s.n; i++) {
+                written = written && ts[i] != 0;
+            }
+            // Unwritten timestamps (0) or a frame longer than a second: the result is not usable
+            if (disjoint || freq == 0 || s.n < 2 || !written || ts[s.n - 1] < ts[0] || ts[s.n - 1] - ts[0] > freq) {
+                run.seg_invalid++;
                 continue;
             }
             std::array<double, seg_count> ms {};
@@ -644,7 +650,7 @@ namespace perflog {
         }
 
         snapshot_settings();
-        if (!profiler.ok || profiler.dev != g::d3d_dev) {
+        if (g::cfg.perf_log_gpu_segments && (!profiler.ok || profiler.dev != g::d3d_dev)) {
             profiler.release();
             profiler.init(g::d3d_dev);
         }
@@ -1095,6 +1101,7 @@ namespace perflog {
         stat_fields(f, "gpu_seg_total", run.seg_total);
         f.emplace_back("gpu_seg_frames", std::to_string(run.seg_total.n));
         f.emplace_back("gpu_seg_dropped", std::to_string(run.seg_dropped));
+        f.emplace_back("gpu_seg_invalid", std::to_string(run.seg_invalid));
         f.emplace_back("draws_mean", run.draw_frames ? std::format("{:.0f}", static_cast<double>(run.draws_sum) / run.draw_frames) : "");
         f.emplace_back("draws_max", std::to_string(run.draws_max));
         f.emplace_back("prims_mean_k", run.draw_frames ? std::format("{:.1f}", static_cast<double>(run.prims_sum) / run.draw_frames / 1000.0) : "");
