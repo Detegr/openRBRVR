@@ -102,6 +102,7 @@ struct Config {
     int debug_mode = 0;
     bool perf_log = false;
     bool perf_log_detail = false;
+    bool perf_log_gpu_sampler = false;
     bool render_pausemenu_3d = true;
     bool render_prestage_3d = false;
     bool render_replays_3d = false;
@@ -150,6 +151,7 @@ struct Config {
         debug = rhs.debug;
         perf_log = rhs.perf_log;
         perf_log_detail = rhs.perf_log_detail;
+        perf_log_gpu_sampler = rhs.perf_log_gpu_sampler;
         render_pausemenu_3d = rhs.render_pausemenu_3d;
         render_prestage_3d = rhs.render_prestage_3d;
         render_replays_3d = rhs.render_replays_3d;
@@ -199,6 +201,7 @@ struct Config {
             && debug == rhs.debug
             && perf_log == rhs.perf_log
             && perf_log_detail == rhs.perf_log_detail
+            && perf_log_gpu_sampler == rhs.perf_log_gpu_sampler
             && debug_mode == rhs.debug_mode
             && render_pausemenu_3d == rhs.render_pausemenu_3d
             && render_prestage_3d == rhs.render_prestage_3d
@@ -264,6 +267,7 @@ struct Config {
             { "debugMode", debug_mode },
             { "perfLog", perf_log },
             { "perfLogDetail", perf_log_detail },
+            { "perfLogGpuSampler", perf_log_gpu_sampler },
             { "renderPauseMenu3d", render_pausemenu_3d },
             { "renderPreStage3d", render_prestage_3d },
             { "renderReplays3d", render_replays_3d },
@@ -367,6 +371,7 @@ struct Config {
         cfg.debug_mode = parsed["debugMode"].value_or(0);
         cfg.perf_log = parsed["perfLog"].value_or(false);
         cfg.perf_log_detail = parsed["perfLogDetail"].value_or(false);
+        cfg.perf_log_gpu_sampler = parsed["perfLogGpuSampler"].value_or(false);
         cfg.render_pausemenu_3d = parsed["renderPauseMenu3d"].value_or(true);
         cfg.render_prestage_3d = parsed["renderPreStage3d"].value_or(false);
         cfg.render_replays_3d = parsed["renderReplays3d"].value_or(false);

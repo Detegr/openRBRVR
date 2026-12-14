@@ -6,9 +6,12 @@
 #include <filesystem>
 #include <format>
 #include <fstream>
+#include <new>
 #include <string>
 #include <utility>
 #include <vector>
+
+#include <windows.h>
 
 #include "Dx.hpp"
 #include "Globals.hpp"
@@ -96,12 +99,90 @@ namespace perflog {
         }
     };
 
+    // GPU time segments of a frame, see GpuMark
+    constexpr size_t seg_count = 6;
+    constexpr std::array<const char*, seg_count> seg_names = { "view_left", "cubemap", "view_right", "focus_left", "focus_right", "post" };
+
+    static int seg_of(GpuMark m)
+    {
+        switch (m) {
+            case GpuMark::CubeMapBegin:
+            case GpuMark::LeftEnd: return 0;
+            case GpuMark::CubeMapEnd: return 1;
+            case GpuMark::RightEnd: return 2;
+            case GpuMark::FocusLeftEnd: return 3;
+            case GpuMark::FocusRightEnd: return 4;
+            case GpuMark::FrameEnd: return 5;
+            default: return -1;
+        }
+    }
+
     struct SecondRow {
         uint32_t t;
         uint32_t frames;
         float cpu_mean, cpu_max;
         float gpu_mean, gpu_max;
         uint32_t gpu_samples;
+        float draws_mean;
+        std::array<float, seg_count> seg_mean;
+    };
+
+    // Timestamp queries for the GPU segments. A small ring of frames so that reading the results
+    // never waits for the GPU: a frame's results are read a few frames later.
+    struct GpuProfiler {
+        static constexpr size_t ring = 4;
+        static constexpr size_t max_marks = 12;
+        struct Slot {
+            std::array<IDirect3DQuery9*, max_marks> ts {};
+            std::array<int8_t, max_marks> seg {};
+            IDirect3DQuery9* disjoint = nullptr;
+            IDirect3DQuery9* freq = nullptr;
+            uint8_t n = 0;
+            enum class State { Free, Recording, Pending } state = State::Free;
+        };
+        IDirect3DDevice9* dev = nullptr;
+        std::array<Slot, ring> slots {};
+        size_t cur = 0;
+        bool ok = false;
+
+        bool init(IDirect3DDevice9* d)
+        {
+            dev = d;
+            ok = d != nullptr;
+            for (auto& s : slots) {
+                s = Slot {};
+                for (auto& q : s.ts) {
+                    ok = ok && d->CreateQuery(D3DQUERYTYPE_TIMESTAMP, &q) == D3D_OK;
+                }
+                ok = ok && d->CreateQuery(D3DQUERYTYPE_TIMESTAMPDISJOINT, &s.disjoint) == D3D_OK;
+                ok = ok && d->CreateQuery(D3DQUERYTYPE_TIMESTAMPFREQ, &s.freq) == D3D_OK;
+            }
+            if (!ok) {
+                release();
+            }
+            return ok;
+        }
+
+        void release()
+        {
+            for (auto& s : slots) {
+                for (auto& q : s.ts) {
+                    if (q) {
+                        q->Release();
+                        q = nullptr;
+                    }
+                }
+                if (s.disjoint) {
+                    s.disjoint->Release();
+                }
+                if (s.freq) {
+                    s.freq->Release();
+                }
+                s = Slot {};
+            }
+            ok = false;
+            dev = nullptr;
+        }
     };
 
     struct Run {
@@ -141,15 +222,42 @@ namespace perflog {
         bool prev_valid = false;
         clock::time_point prev_frame_start;
 
+        // GPU segments and draw calls
+        std::array<Histogram, seg_count> seg;
+        std::array<uint64_t, seg_count> seg_frames {};
+        Histogram seg_total;
+        uint64_t seg_dropped = 0;
+        uint64_t draw_frames = 0;
+        uint64_t draws_sum = 0, draws_max = 0;
+        uint64_t prims_sum = 0, prims_max = 0;
+
+        // Settings at the start of the run (snapshot hashes and extracted values)
+        std::vector<std::pair<std::string, std::string>> settings;
+
+        // nvidia-smi sampler
+        HANDLE sampler_process = nullptr;
+        std::string sampler_file;
+
         // Per-second aggregation, only used with perfLogDetail
         std::vector<SecondRow> rows;
         uint32_t sec_frames = 0, sec_gpu_samples = 0;
         double sec_cpu_sum = 0, sec_gpu_sum = 0;
         float sec_cpu_max = 0, sec_gpu_max = 0;
+        uint64_t sec_draws = 0;
+        std::array<double, seg_count> sec_seg_sum {};
+        std::array<uint32_t, seg_count> sec_seg_n {};
         uint32_t next_second = 1;
     };
 
     static Run run;
+    static GpuProfiler profiler;
+
+    // Run is large (histograms), reset it in place instead of through a temporary on the stack
+    static void reset_run()
+    {
+        run.~Run();
+        new (&run) Run();
+    }
     constexpr size_t max_detail_rows = 4 * 3600;
     constexpr uint64_t min_frames = 30;
 
@@ -172,12 +280,343 @@ namespace perflog {
         return static_cast<float>(std::chrono::duration<double>(now - run.start).count() - run.paused_s);
     }
 
+    static std::string stamp_utc(std::time_t t)
+    {
+        std::tm tm {};
+        gmtime_s(&tm, &t);
+        char buf[32];
+        std::strftime(buf, sizeof(buf), "%Y%m%d-%H%M%S", &tm);
+        return buf;
+    }
+
+    static std::string fnv1a64(const std::string& data)
+    {
+        uint64_t h = 1469598103934665603ull;
+        for (unsigned char c : data) {
+            h ^= c;
+            h *= 1099511628211ull;
+        }
+        return std::format("{:016x}", h);
+    }
+
+    static std::string read_file(const std::filesystem::path& p)
+    {
+        std::ifstream f(p, std::ios::binary);
+        if (!f.good()) {
+            return {};
+        }
+        return std::string(std::istreambuf_iterator<char>(f), std::istreambuf_iterator<char>());
+    }
+
+    // Lowercase "section.key" = value pairs of the given ini sections
+    static std::vector<std::pair<std::string, std::string>> ini_sections(const std::string& text, std::initializer_list<std::string_view> sections)
+    {
+        std::vector<std::pair<std::string, std::string>> out;
+        std::string section;
+        size_t pos = 0;
+        while (pos < text.size()) {
+            auto end = text.find('\n', pos);
+            if (end == std::string::npos) {
+                end = text.size();
+            }
+            std::string line = text.substr(pos, end - pos);
+            pos = end + 1;
+            std::erase(line, '\r');
+            for (auto& c : line) {
+                c = static_cast<char>(std::tolower(static_cast<unsigned char>(c)));
+            }
+            if (line.empty() || line[0] == ';' || line[0] == '#') {
+                continue;
+            }
+            if (line[0] == '[') {
+                section = line.substr(1, line.find(']') - 1);
+                continue;
+            }
+            const auto eq = line.find('=');
+            if (eq == std::string::npos || std::ranges::find(sections, std::string_view(section)) == sections.end()) {
+                continue;
+            }
+            out.emplace_back(section + "." + line.substr(0, eq), line.substr(eq + 1));
+        }
+        return out;
+    }
+
+    // Config files whose content is kept for each run. Each distinct version is stored once as
+    // perf/snapshots/<name>-<hash>.txt and the run record gets the hash, so settings changes
+    // between runs can be found later. Do not add files with credentials (RallySimFans.ini).
+    static constexpr std::array<std::pair<const char*, const char*>, 3> snapshot_files = { {
+        { "rbrhud", "Plugins\\RBRHUD\\rbrhud.ini" },
+        { "rbr", "RichardBurnsRally.ini" },
+        { "openrbrvr", "Plugins\\openRBRVR.toml" },
+    } };
+
+    static void snapshot_settings()
+    {
+        std::error_code ec;
+        const auto dir = perf_dir() / "snapshots";
+        std::filesystem::create_directories(dir, ec);
+        std::string rbrhud;
+        for (const auto& [name, path] : snapshot_files) {
+            const auto text = read_file(path);
+            const auto hash = text.empty() ? std::string() : fnv1a64(text);
+            if (!hash.empty()) {
+                const auto out = dir / std::format("{}-{}.txt", name, hash);
+                if (!std::filesystem::exists(out, ec)) {
+                    std::ofstream(out, std::ios::binary) << text;
+                }
+            }
+            run.settings.emplace_back(std::format("snapshot_{}", name), hash);
+            if (std::string_view(name) == "rbrhud") {
+                rbrhud = text;
+            }
+        }
+
+        // RBRHUD PostFX and rendering options: the main ones as columns, all keys of both sections in one text field
+        const auto kv = ini_sections(rbrhud, { "postfx", "rendering" });
+        const auto get = [&](std::string_view key) {
+            auto it = std::ranges::find_if(kv, [&](const auto& p) { return p.first == key; });
+            return it != kv.end() ? it->second : std::string();
+        };
+        for (const std::string_view key : { "postfx.preset", "postfx.aatype", "postfx.aaquality", "postfx.sharpening", "postfx.motionblur", "postfx.depthoffield", "postfx.bloom", "rendering.stagenormalmaps" }) {
+            std::string col = "rbrhud_" + std::string(key);
+            std::ranges::replace(col, '.', '_');
+            run.settings.emplace_back(col, get(key));
+        }
+        std::string all;
+        for (const auto& [k, v] : kv) {
+            all += (all.empty() ? "" : ";") + k + "=" + v;
+        }
+        run.settings.emplace_back("rbrhud_settings", all);
+    }
+
+    // Optional GPU state sampler: nvidia-smi writes clocks, load, temperature, power and the clock
+    // limit reasons every 500ms to its own CSV for the duration of the run. A job object makes sure
+    // it ends with the game, even if the game crashes.
+    static HANDLE sampler_job = nullptr;
+
+    static void start_sampler()
+    {
+        char windir[MAX_PATH];
+        if (!GetSystemWindowsDirectoryA(windir, MAX_PATH)) {
+            return;
+        }
+        // RBR is a 32-bit process: System32 is redirected, Sysnative is the real one
+        std::error_code ec;
+        std::filesystem::path exe = std::filesystem::path(windir) / "Sysnative" / "nvidia-smi.exe";
+        if (!std::filesystem::exists(exe, ec)) {
+            exe = std::filesystem::path(windir) / "System32" / "nvidia-smi.exe";
+            if (!std::filesystem::exists(exe, ec)) {
+                return;
+            }
+        }
+        if (!sampler_job) {
+            sampler_job = CreateJobObjectA(nullptr, nullptr);
+            if (sampler_job) {
+                JOBOBJECT_EXTENDED_LIMIT_INFORMATION info {};
+                info.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+                SetInformationJobObject(sampler_job, JobObjectExtendedLimitInformation, &info, sizeof(info));
+            }
+        }
+        std::filesystem::create_directories(perf_dir(), ec);
+        const auto name = std::format("stage{}-{}-gpu.csv", run.stage_id, stamp_utc(run.start_time));
+        const auto out = std::filesystem::absolute(perf_dir() / name, ec);
+        std::string cmd = std::format(
+            "\"{}\" --query-gpu=timestamp,clocks.gr,clocks.mem,utilization.gpu,utilization.memory,temperature.gpu,power.draw,power.limit,memory.used,pstate,clocks_event_reasons.active --format=csv,nounits -lms 500 -f \"{}\"",
+            exe.string(), out.string());
+        STARTUPINFOA si {};
+        si.cb = sizeof(si);
+        PROCESS_INFORMATION pi {};
+        if (CreateProcessA(nullptr, cmd.data(), nullptr, nullptr, FALSE, CREATE_NO_WINDOW | CREATE_SUSPENDED, nullptr, nullptr, &si, &pi)) {
+            if (sampler_job) {
+                AssignProcessToJobObject(sampler_job, pi.hProcess);
+            }
+            ResumeThread(pi.hThread);
+            CloseHandle(pi.hThread);
+            run.sampler_process = pi.hProcess;
+            run.sampler_file = name;
+        } else {
+            dbg("perflog: failed to start nvidia-smi");
+        }
+    }
+
+    static void stop_sampler()
+    {
+        if (run.sampler_process) {
+            TerminateProcess(run.sampler_process, 0);
+            WaitForSingleObject(run.sampler_process, 500);
+            CloseHandle(run.sampler_process);
+            run.sampler_process = nullptr;
+        }
+    }
+
+    // Summary of the run's nvidia-smi CSV
+    static void sampler_fields(std::vector<std::pair<std::string, std::string>>& f)
+    {
+        struct Stat {
+            double sum = 0, min = 1e300, max = -1e300;
+            uint64_t n = 0;
+            void add(double v)
+            {
+                sum += v;
+                min = std::min(min, v);
+                max = std::max(max, v);
+                n++;
+            }
+        };
+        Stat clock_gr, util, temp, power;
+        double power_limit = 0, mem_max = 0;
+        uint64_t samples = 0, limited = 0, reasons_or = 0;
+        if (!run.sampler_file.empty()) {
+            std::ifstream in(perf_dir() / run.sampler_file);
+            std::string line;
+            std::getline(in, line); // header
+            while (std::getline(in, line)) {
+                std::vector<std::string> c;
+                size_t pos = 0;
+                while (pos <= line.size()) {
+                    auto end = line.find(',', pos);
+                    if (end == std::string::npos) {
+                        end = line.size();
+                    }
+                    auto v = line.substr(pos, end - pos);
+                    std::erase_if(v, [](char ch) { return ch == ' ' || ch == '\r'; });
+                    c.push_back(v);
+                    pos = end + 1;
+                }
+                if (c.size() < 11) {
+                    continue;
+                }
+                try {
+                    const auto reasons = std::stoull(c[10], nullptr, 16);
+                    clock_gr.add(std::stod(c[1]));
+                    util.add(std::stod(c[3]));
+                    temp.add(std::stod(c[5]));
+                    power.add(std::stod(c[6]));
+                    power_limit = std::stod(c[7]);
+                    mem_max = std::max(mem_max, std::stod(c[8]));
+                    reasons_or |= reasons;
+                    // 0x1 is "GPU idle", everything else limits the clocks
+                    limited += (reasons & ~1ull) != 0;
+                    samples++;
+                } catch (...) {
+                }
+            }
+        }
+        const auto mean = [](const Stat& s) { return s.n ? std::format("{:.1f}", s.sum / static_cast<double>(s.n)) : std::string(); };
+        const auto mx = [](const Stat& s) { return s.n ? std::format("{:.1f}", s.max) : std::string(); };
+        f.emplace_back("smi_samples", std::to_string(samples));
+        f.emplace_back("gpu_clock_mean_mhz", mean(clock_gr));
+        f.emplace_back("gpu_clock_min_mhz", clock_gr.n ? std::format("{:.0f}", clock_gr.min) : "");
+        f.emplace_back("gpu_util_mean_pct", mean(util));
+        f.emplace_back("gpu_util_max_pct", mx(util));
+        f.emplace_back("gpu_temp_max_c", mx(temp));
+        f.emplace_back("gpu_power_mean_w", mean(power));
+        f.emplace_back("gpu_power_max_w", mx(power));
+        f.emplace_back("gpu_power_limit_w", samples ? std::format("{:.0f}", power_limit) : "");
+        f.emplace_back("gpu_mem_used_max_mib", samples ? std::format("{:.0f}", mem_max) : "");
+        f.emplace_back("gpu_clock_limited_pct", samples ? std::format("{:.1f}", 100.0 * static_cast<double>(limited) / static_cast<double>(samples)) : "");
+        f.emplace_back("gpu_clock_limit_reasons", samples ? std::format("0x{:x}", reasons_or) : "");
+        f.emplace_back("gpu_file", run.sampler_file);
+    }
+
+    // Read the timestamp results of finished frames. Never waits for the GPU.
+    static void collect_gpu_segments()
+    {
+        for (size_t k = 0; k < GpuProfiler::ring; k++) {
+            auto& s = profiler.slots[(profiler.cur + 1 + k) % GpuProfiler::ring];
+            if (s.state != GpuProfiler::Slot::State::Pending) {
+                continue;
+            }
+            BOOL disjoint = TRUE;
+            uint64_t freq = 0;
+            if (s.disjoint->GetData(&disjoint, sizeof(disjoint), 0) != S_OK || s.freq->GetData(&freq, sizeof(freq), 0) != S_OK) {
+                continue;
+            }
+            std::array<uint64_t, GpuProfiler::max_marks> ts {};
+            bool ready = true;
+            for (size_t i = 0; i < s.n && ready; i++) {
+                ready = s.ts[i]->GetData(&ts[i], sizeof(uint64_t), 0) == S_OK;
+            }
+            if (!ready) {
+                continue;
+            }
+            s.state = GpuProfiler::Slot::State::Free;
+            if (disjoint || freq == 0 || s.n < 2) {
+                run.seg_dropped++;
+                continue;
+            }
+            std::array<double, seg_count> ms {};
+            std::array<bool, seg_count> seen {};
+            for (size_t i = 1; i < s.n; i++) {
+                if (ts[i] < ts[i - 1] || s.seg[i] < 0) {
+                    continue;
+                }
+                ms[s.seg[i]] += 1000.0 * static_cast<double>(ts[i] - ts[i - 1]) / static_cast<double>(freq);
+                seen[s.seg[i]] = true;
+            }
+            for (size_t i = 0; i < seg_count; i++) {
+                if (seen[i]) {
+                    run.seg[i].add(static_cast<float>(ms[i]));
+                    run.seg_frames[i]++;
+                    run.sec_seg_sum[i] += ms[i];
+                    run.sec_seg_n[i]++;
+                }
+            }
+            run.seg_total.add(static_cast<float>(1000.0 * static_cast<double>(ts[s.n - 1] - ts[0]) / static_cast<double>(freq)));
+        }
+    }
+
+    bool is_recording();
+
+    void gpu_mark(GpuMark mark)
+    {
+        if (!profiler.ok || !run.active || profiler.dev != g::d3d_dev) {
+            return;
+        }
+        if (mark == GpuMark::FrameBegin) {
+            if (!is_recording()) {
+                return;
+            }
+            collect_gpu_segments();
+            profiler.cur = (profiler.cur + 1) % GpuProfiler::ring;
+            auto& s = profiler.slots[profiler.cur];
+            if (s.state != GpuProfiler::Slot::State::Free) {
+                // The results of this slot never arrived, or its frame never ended
+                run.seg_dropped++;
+            }
+            s.n = 0;
+            s.state = GpuProfiler::Slot::State::Free;
+            if (s.disjoint->Issue(D3DISSUE_BEGIN) == D3D_OK && s.ts[0]->Issue(D3DISSUE_END) == D3D_OK) {
+                s.seg[0] = -1;
+                s.n = 1;
+                s.state = GpuProfiler::Slot::State::Recording;
+            }
+            return;
+        }
+        auto& s = profiler.slots[profiler.cur];
+        if (s.state != GpuProfiler::Slot::State::Recording || s.n >= GpuProfiler::max_marks) {
+            return;
+        }
+        if (s.ts[s.n]->Issue(D3DISSUE_END) != D3D_OK) {
+            s.state = GpuProfiler::Slot::State::Free;
+            return;
+        }
+        s.seg[s.n++] = static_cast<int8_t>(seg_of(mark));
+        if (mark == GpuMark::FrameEnd) {
+            if (s.freq->Issue(D3DISSUE_END) == D3D_OK && s.disjoint->Issue(D3DISSUE_END) == D3D_OK) {
+                s.state = GpuProfiler::Slot::State::Pending;
+            } else {
+                s.state = GpuProfiler::Slot::State::Free;
+            }
+        }
+    }
+
     static void start_run(uint32_t stage_id, uint32_t car_id)
     {
         if (!g::vr) {
             return;
         }
-        run = Run {};
+        reset_run();
         run.active = true;
         run.start_time = std::time(nullptr);
         run.start = run.last_update = clock::now();
@@ -202,6 +641,17 @@ namespace perflog {
             const auto [w, h] = g::vr->get_render_resolution(tgt);
             run.res[tgt][0] = w;
             run.res[tgt][1] = h;
+        }
+
+        snapshot_settings();
+        if (!profiler.ok || profiler.dev != g::d3d_dev) {
+            profiler.release();
+            profiler.init(g::d3d_dev);
+        }
+        draw_calls = 0;
+        draw_primitives = 0;
+        if (g::cfg.perf_log_gpu_sampler) {
+            start_sampler();
         }
     }
 
@@ -267,8 +717,19 @@ namespace perflog {
                 .gpu_mean = run.sec_gpu_samples ? static_cast<float>(run.sec_gpu_sum / run.sec_gpu_samples) : 0.0f,
                 .gpu_max = run.sec_gpu_max,
                 .gpu_samples = run.sec_gpu_samples,
+                .draws_mean = static_cast<float>(run.sec_draws) / static_cast<float>(run.sec_frames),
+                .seg_mean = [] {
+                    std::array<float, seg_count> m {};
+                    for (size_t i = 0; i < seg_count; i++) {
+                        m[i] = run.sec_seg_n[i] ? static_cast<float>(run.sec_seg_sum[i] / run.sec_seg_n[i]) : 0.0f;
+                    }
+                    return m;
+                }(),
             });
         }
+        run.sec_draws = 0;
+        run.sec_seg_sum = {};
+        run.sec_seg_n = {};
         run.sec_frames = run.sec_gpu_samples = 0;
         run.sec_cpu_sum = run.sec_gpu_sum = 0;
         run.sec_cpu_max = run.sec_gpu_max = 0;
@@ -297,6 +758,17 @@ namespace perflog {
                 r.sec_gpu_max = std::max(r.sec_gpu_max, s.gpu_ms);
             }
         }
+
+        const uint64_t draws = draw_calls;
+        const uint64_t prims = draw_primitives;
+        draw_calls = 0;
+        draw_primitives = 0;
+        r.draw_frames++;
+        r.draws_sum += draws;
+        r.draws_max = std::max(r.draws_max, draws);
+        r.prims_sum += prims;
+        r.prims_max = std::max(r.prims_max, prims);
+        r.sec_draws += draws;
 
         r.frames++;
         r.cpu.add(s.cpu_ms);
@@ -373,9 +845,11 @@ namespace perflog {
         constexpr std::array text = {
             "timestamp", "end_timestamp", "end_local_date", "end_local_time", "version", "commit", "dxvk", "xr_runtime", "gpu",
             "stage_name", "end_reason", "render_context", "res_left", "res_right", "res_focus_left", "res_focus_right",
-            "qvf_user_settings", "runtime", "budget_source", "worst_frames", "worst_intervals", "detail_file"
+            "qvf_user_settings", "runtime", "budget_source", "worst_frames", "worst_intervals", "detail_file",
+            "gpu_clock_limit_reasons", "gpu_file", "rbrhud_settings"
         };
-        return std::ranges::find(text, key) != text.end();
+        return std::ranges::find(text, key) != text.end() || key.starts_with("snapshot_")
+            || (key.starts_with("rbrhud_postfx_") || key.starts_with("rbrhud_rendering_"));
     }
 
     // Stage name, length and surface from Maps\Tracks.ini
@@ -452,6 +926,19 @@ namespace perflog {
         std::filesystem::create_directories(dir, ec);
 
         const auto csv_path = dir / "runs.csv";
+        std::string header;
+        for (size_t i = 0; i < f.size(); i++) {
+            header += (i ? "," : "") + f[i].first;
+        }
+        if (std::filesystem::exists(csv_path, ec)) {
+            std::string first;
+            std::getline(std::ifstream(csv_path) >> std::ws, first);
+            std::erase(first, '\r');
+            if (!first.empty() && first != header) {
+                // The columns changed (new plugin version): start a new file, keep the old one
+                std::filesystem::rename(csv_path, dir / std::format("runs-{}.csv", stamp_utc(std::time(nullptr))), ec);
+            }
+        }
         const auto write_header = !std::filesystem::exists(csv_path, ec) || std::filesystem::file_size(csv_path, ec) == 0;
         if (std::ofstream csv(csv_path, std::ios::app); csv.good()) {
             if (write_header) {
@@ -495,9 +982,17 @@ namespace perflog {
         std::error_code ec;
         std::filesystem::create_directories(perf_dir(), ec);
         if (std::ofstream f(perf_dir() / name); f.good()) {
-            f << "t_s,frames,cpu_mean_ms,cpu_max_ms,gpu_mean_ms,gpu_max_ms,gpu_samples\n";
+            f << "t_s,frames,cpu_mean_ms,cpu_max_ms,gpu_mean_ms,gpu_max_ms,gpu_samples,draws_mean";
+            for (const auto name : seg_names) {
+                f << ",gpu_" << name << "_ms";
+            }
+            f << '\n';
             for (const auto& row : run.rows) {
-                f << std::format("{},{},{:.2f},{:.2f},{:.2f},{:.2f},{}\n", row.t, row.frames, row.cpu_mean, row.cpu_max, row.gpu_mean, row.gpu_max, row.gpu_samples);
+                f << std::format("{},{},{:.2f},{:.2f},{:.2f},{:.2f},{},{:.0f}", row.t, row.frames, row.cpu_mean, row.cpu_max, row.gpu_mean, row.gpu_max, row.gpu_samples, row.draws_mean);
+                for (const auto v : row.seg_mean) {
+                    f << std::format(",{:.2f}", v);
+                }
+                f << '\n';
             }
             return name;
         }
@@ -511,8 +1006,17 @@ namespace perflog {
             return;
         }
         run.active = false;
+        stop_sampler();
+        if (std::string_view(reason) != "quit") {
+            // On quit the device may already be gone, the process ends anyway
+            profiler.release();
+        }
         if (run.frames < min_frames) {
-            run = Run {};
+            if (!run.sampler_file.empty()) {
+                std::error_code ec;
+                std::filesystem::remove(perf_dir() / run.sampler_file, ec);
+            }
+            reset_run();
             return;
         }
 
@@ -584,11 +1088,26 @@ namespace perflog {
         f.emplace_back("late_frames", std::to_string(run.late_frames));
         f.emplace_back("late_pct", std::format("{:.2f}", pct(run.late_frames)));
         f.emplace_back("skipped_frames", std::to_string(run.skipped_frames));
+        for (size_t i = 0; i < seg_count; i++) {
+            stat_fields(f, std::string("gpu_") + seg_names[i], run.seg[i]);
+            f.emplace_back(std::string("gpu_") + seg_names[i] + "_frames", std::to_string(run.seg_frames[i]));
+        }
+        stat_fields(f, "gpu_seg_total", run.seg_total);
+        f.emplace_back("gpu_seg_frames", std::to_string(run.seg_total.n));
+        f.emplace_back("gpu_seg_dropped", std::to_string(run.seg_dropped));
+        f.emplace_back("draws_mean", run.draw_frames ? std::format("{:.0f}", static_cast<double>(run.draws_sum) / run.draw_frames) : "");
+        f.emplace_back("draws_max", std::to_string(run.draws_max));
+        f.emplace_back("prims_mean_k", run.draw_frames ? std::format("{:.1f}", static_cast<double>(run.prims_sum) / run.draw_frames / 1000.0) : "");
+        f.emplace_back("prims_max_k", std::format("{:.1f}", static_cast<double>(run.prims_max) / 1000.0));
+        sampler_fields(f);
+        for (const auto& [k, v] : run.settings) {
+            f.emplace_back(k, clean(v));
+        }
         f.emplace_back("worst_frames", run.worst_frame.str());
         f.emplace_back("worst_intervals", run.worst_interval.str());
         f.emplace_back("detail_file", detail_file);
 
         append_records(f);
-        run = Run {};
+        reset_run();
     }
 }

@@ -1,4 +1,5 @@
 #include "OpenXR.hpp"
+#include "PerfLog.hpp"
 #include "Config.hpp"
 #include "Dx.hpp"
 #include "Globals.hpp"
@@ -1036,6 +1037,7 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
 
         resolve_eye_surfaces(dev);
         gpu_timer.end();
+        perflog::gpu_mark(perflog::GpuMark::FrameEnd);
         if (!synchronize_graphics_apis() || !copy_swapchain_images()) {
             // Close the frame without submitting or replaying a partial set of views.
             lock.lock();
@@ -1412,6 +1414,7 @@ bool OpenXR::update_vr_poses()
             const auto view_flags = update_poses();
             hand_tracking.update(session, space, frame_state.predictedDisplayTime, view_flags);
             gpu_timer.begin();
+            perflog::gpu_mark(perflog::GpuMark::FrameBegin);
             phase = FramePhase::Rendering;
             takeover_at = Clock::now() + takeover_delay;
         } else {
