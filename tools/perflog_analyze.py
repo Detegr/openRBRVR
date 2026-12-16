@@ -36,7 +36,12 @@ SETTING_COLUMNS = [
 # Changes in these columns don't change the rendering cost
 IGNORED_SETTINGS = {"commit", "version"}
 # Snapshot keys that never affect performance
-IGNORED_SNAPSHOT_KEYS = ("perflog", "debug", "desktopwindow", "desktopeye", "overlaytranslate", "recenter")
+IGNORED_SNAPSHOT_KEYS = (
+    "perflog", "debug", "desktopwindow", "desktopeye", "overlaytranslate", "recenter",
+    # Input, force feedback, audio, seat and camera positions: no rendering cost
+    "forcefeedback", "ffb", "joy", "control", "steer", "pedal", "deadzone", "sound", "volume", "audio",
+    "seat", "camera", "fov", "pacenote", "codriver", "language", "player", "lastcar", "laststage",
+)
 
 
 def to_float(v):
