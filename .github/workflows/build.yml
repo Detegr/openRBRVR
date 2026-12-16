@@ -73,10 +73,22 @@ jobs:
     needs: build
 
     steps:
+    - name: Checkout repository
+      uses: actions/checkout@v4
+
+    - name: Fetch tags
+      run: git fetch --depth=1 origin +refs/tags/*:refs/tags/*
+
     - name: Download artifact
       uses: actions/download-artifact@v7
       with:
-        name: openRBRVR.zip
+        name: openRBRVR
+        path: release-files
+
+    - name: Create release zip
+      run: |
+        cd release-files
+        zip -r ../openRBRVR.zip .
 
     - name: Create changelog
       id: changelog
