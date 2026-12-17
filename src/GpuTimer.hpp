@@ -2,6 +2,7 @@
 
 #include <d3d9.h>
 
+#include <chrono>
 #include <cstdint>
 #include <optional>
 #include <stdexcept>
@@ -55,6 +56,7 @@ private:
     void discard_queries();
 
     State state = State::Idle;
+    std::chrono::steady_clock::time_point issued_at;
     IDirect3DDevice9* device = nullptr;
     std::optional<Queries> queries;
 };

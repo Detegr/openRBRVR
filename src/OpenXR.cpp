@@ -1050,8 +1050,9 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
         }
     }
 
-    // Finish timing the D3D9 work before acquiring and waiting for OpenXR images
+    // Submit the D3D9 work and its end timestamp before the OpenXR image waits.
     gpu_timer.end();
+    synchronize_graphics_apis();
 
     auto& left = acquire_swapchain_image(LeftEye);
     auto& right = acquire_swapchain_image(RightEye);
@@ -1093,8 +1094,6 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
             return;
         }
     }
-
-    synchronize_graphics_apis();
 
     // Copy shared textures to the top-left corner of the OpenXR textures.
     // The swapchain images may be larger than the current render context's resolution.

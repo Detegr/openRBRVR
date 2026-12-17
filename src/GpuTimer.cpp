@@ -44,6 +44,7 @@ void GpuTimer::begin()
     }
 
     // Start a fresh measurement even if the previous frame didn't finish its measurement
+    issued_at = std::chrono::steady_clock::now();
     if (queries->disjoint.issue(D3DISSUE_BEGIN) && queries->start.issue(D3DISSUE_END)) {
         state = State::Recording;
     } else {
@@ -102,5 +103,8 @@ float GpuTimer::get_elapsed()
         return 0.0f;
     }
 
-    return float(end - start) / float(freq);
+    // Both GPU timestamps must fall between issuing the start and reading back the end.
+    const double elapsed = double(end - start) / double(freq);
+    const auto readback_window = std::chrono::duration<double>(std::chrono::steady_clock::now() - issued_at);
+    return elapsed <= readback_window.count() ? float(elapsed) : 0.0f;
 }
