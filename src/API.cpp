@@ -31,6 +31,16 @@ extern "C" __declspec(dllexport) int64_t openRBRVR_Exec(ApiOperation ops, uint64
         return 0;
     }
 
+    if (ops == SET_PROJECTION_JITTER) {
+        // Two floats packed into the value: the low 32 bits are the x offset, the high 32 bits the y offset,
+        // in pixels of each view (x right, y down). Zero turns the jitter off.
+        const auto x = static_cast<uint32_t>(value & 0xFFFFFFFFu);
+        const auto y = static_cast<uint32_t>(value >> 32);
+        memcpy(&g::projection_jitter[0], &x, sizeof(float));
+        memcpy(&g::projection_jitter[1], &y, sizeof(float));
+        return 0;
+    }
+
     if (ops & GET_VIEW_INFO) {
         // Value must be a pointer to an array of ViewInfo pointers
         // with at least 2 elements
@@ -85,7 +95,7 @@ extern "C" __declspec(dllexport) int64_t openRBRVR_Exec(ApiOperation ops, uint64
     dbg(std::format("Exec: {} {}", (uint64_t)ops, (uint64_t)value));
 
     if (ops == API_VERSION) {
-        return 8;
+        return 9;
     }
     if (ops & NOTIFY_VERTEX_SHADER) {
         auto shader = reinterpret_cast<IDirect3DVertexShader9*>(value);

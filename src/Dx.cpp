@@ -37,6 +37,26 @@ namespace dx {
         static std::optional<M4> game_view;
     }
 
+    // The VR projection of a view for the game's draws, moved by the sub-pixel offset of g::projection_jitter (temporal
+    // anti-aliasing of another plugin). Culling, the hands, the menus and GET_VIEW_INFO keep the projection without it.
+    static M4 draw_projection(RenderTarget tgt)
+    {
+        M4 projection = g::vr->get_projection(tgt);
+        if (g::projection_jitter[0] != 0.0f || g::projection_jitter[1] != 0.0f) {
+            const auto [width, height] = g::vr->get_render_resolution(tgt);
+            if (width > 0 && height > 0) {
+                // clip.xy += offset * clip.w, with the offset in normalized device coordinates (y up)
+                const float x = 2.0f * g::projection_jitter[0] / static_cast<float>(width);
+                const float y = -2.0f * g::projection_jitter[1] / static_cast<float>(height);
+                for (int col = 0; col < 4; ++col) {
+                    projection[col][0] += x * projection[col][3];
+                    projection[col][1] += y * projection[col][3];
+                }
+            }
+        }
+        return projection;
+    }
+
     using rbr::GameMode;
 
     // Call the RBR render function with a texture as the render target
@@ -357,7 +377,7 @@ namespace dx {
                 const auto target = g::vr_render_target.value();
                 if (StartRegister == 0) {
                     const auto orig = glm::transpose(m4_from_shader_constant_ptr(pConstantData));
-                    const auto& projection = g::vr->get_projection(target);
+                    const auto projection = draw_projection(target);
                     const auto& eyepos = g::vr->get_eye_pos(target);
                     const auto& pose = g::vr->get_pose(target);
 
@@ -370,7 +390,7 @@ namespace dx {
 
                     if (multiview_rendering_enabled()) {
                         const auto right = render_target_counterpart(target);
-                        const auto& projection = g::vr->get_projection(right);
+                        const auto projection = draw_projection(right);
                         const auto& eyepos = g::vr->get_eye_pos(right);
                         const auto& pose = g::vr->get_pose(right);
                         const auto mvp = glm::transpose(projection * eyepos * pose * g::flip_z_matrix * rbr::get_horizon_lock_matrix() * mv);
@@ -441,12 +461,12 @@ namespace dx {
                 g::vr->projection_changed(shader::current_projection_matrix);
 
                 // Change projection matrix to current VR render target matrix
-                fixedfunction::current_projection_matrix[target] = d3d_from_m4(g::vr->get_projection(target));
+                fixedfunction::current_projection_matrix[target] = d3d_from_m4(draw_projection(target));
                 auto ret = g::hooks::set_transform.call(g::d3d_dev, D3DTS_PROJECTION_LEFT, &fixedfunction::current_projection_matrix[target]);
 
                 if (multiview_rendering_enabled()) {
                     const auto multiview_target = render_target_counterpart(target);
-                    fixedfunction::current_projection_matrix[multiview_target] = d3d_from_m4(g::vr->get_projection(multiview_target));
+                    fixedfunction::current_projection_matrix[multiview_target] = d3d_from_m4(draw_projection(multiview_target));
                     ret |= g::hooks::set_transform.call(g::d3d_dev, D3DTS_PROJECTION_RIGHT, &fixedfunction::current_projection_matrix[multiview_target]);
                 }
 

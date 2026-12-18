@@ -100,6 +100,10 @@ namespace g {
     // Is reverse-z buffer active
     extern bool reverse_z;
 
+    // Sub-pixel offset of the VR projections, in pixels of each view (x right, y down), set by another plugin
+    // through SET_PROJECTION_JITTER for temporal anti-aliasing. Zero when not in use.
+    extern float projection_jitter[2];
+
     // String containing the current DXVK version in use
     extern std::string dxvk_version;
 
