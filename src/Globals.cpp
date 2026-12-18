@@ -24,6 +24,7 @@ namespace g {
     SeatMovement seat_movement_request;
     bool seat_position_loaded;
     bool reverse_z;
+    float projection_jitter[2];
     std::string dxvk_version = "Unknown";
     int fps;
     int target_fps;

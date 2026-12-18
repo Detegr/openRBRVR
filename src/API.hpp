@@ -12,6 +12,7 @@ enum ApiOperation : uint64_t {
     MOVE_SEAT = 0x20,
     SET_REVERSE_Z = 0x40,
     GET_VIEW_INFO = 0x80,
+    SET_PROJECTION_JITTER = 0x100,
 };
 
 enum SeatMovement : uint64_t {
