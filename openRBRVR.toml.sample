@@ -1,5 +1,9 @@
 debug = false
 debugMode = 0
+perfLog = false
+perfLogDetail = false
+perfLogGpuSampler = false
+perfLogGpuSegments = false
 desktopEye = 0
 desktopWindowMode = 'vreye'
 desktopWindowOffsetX = 0

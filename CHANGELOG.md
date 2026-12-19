@@ -1,3 +1,10 @@
+## Unreleased
+
+- Add optional performance log (`perfLog`, `perfLogDetail`, `perfLogGpuSampler`). Writes a summary of
+  CPU/GPU frame times, render settings and over-budget frames for each stage run
+  to `Plugins/openRBRVR/perf/runs.csv`. See `docs/PerfLog.md`.
+
+
 ## 3.0.0
 
 - Add support for hand tracking contributed by MatteKarla

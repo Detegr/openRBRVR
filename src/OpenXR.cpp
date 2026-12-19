@@ -1,4 +1,5 @@
 #include "OpenXR.hpp"
+#include "PerfLog.hpp"
 #include "Config.hpp"
 #include "Dx.hpp"
 #include "Globals.hpp"
@@ -1052,6 +1053,7 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
 
     // Finish timing the D3D9 work before acquiring and waiting for OpenXR images
     gpu_timer.end();
+    perflog::gpu_mark(perflog::GpuMark::FrameEnd);
 
     auto& left = acquire_swapchain_image(LeftEye);
     auto& right = acquire_swapchain_image(RightEye);
@@ -1333,9 +1335,16 @@ bool OpenXR::update_vr_poses()
         .next = nullptr,
     };
 
+    const auto wait_start = std::chrono::steady_clock::now();
     if (auto res = xrWaitFrame(session, nullptr, &frame_state); res != XR_SUCCESS) {
         dbg(std::format("xrWaitFrame: {}", XrResultToString(instance, res)));
         return false;
+    }
+    if (g::cfg.debug || g::cfg.perf_log) {
+        // Before prediction dampening is applied
+        wait_frame_ms = std::chrono::duration<float, std::milli>(std::chrono::steady_clock::now() - wait_start).count();
+        display_delta_ms = last_display_time != 0 ? static_cast<float>(frame_state.predictedDisplayTime - last_display_time) / 1000000.0f : 0.0f;
+        last_display_time = frame_state.predictedDisplayTime;
     }
 
     if (g::cfg.prediction_dampening > 0 && xr_convert_win32_performance_counter_to_time) {
@@ -1373,6 +1382,7 @@ bool OpenXR::update_vr_poses()
 
     update_hands(update_poses());
     gpu_timer.begin();
+    perflog::gpu_mark(perflog::GpuMark::FrameBegin);
 
     return true;
 }
@@ -1639,7 +1649,19 @@ FrameTimingInfo OpenXR::get_frame_timing()
 {
     FrameTimingInfo ret = { 0 };
     ret.gpu_total = gpu_timer.get_elapsed();
+    ret.cpu_wait_for_present = wait_frame_ms;
+    ret.display_delta_ms = display_delta_ms;
+    ret.should_render_false = frame_state.shouldRender == XR_FALSE;
     return ret;
+}
+
+std::string OpenXR::get_runtime_info() const
+{
+    XrInstanceProperties props = { .type = XR_TYPE_INSTANCE_PROPERTIES };
+    if (xrGetInstanceProperties(instance, &props) != XR_SUCCESS) {
+        return "";
+    }
+    return std::format("{} {}.{}.{}", props.runtimeName, XR_VERSION_MAJOR(props.runtimeVersion), XR_VERSION_MINOR(props.runtimeVersion), XR_VERSION_PATCH(props.runtimeVersion));
 }
 
 void OpenXR::reset_view()

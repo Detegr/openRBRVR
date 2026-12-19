@@ -3,6 +3,9 @@ const version = @import("build.zig.zon").version;
 const zcc = @import("compile_commands");
 
 pub fn build(b: *std.Build) void {
+    var git_exit_code: u8 = 0;
+    const commit = std.mem.trim(u8, b.runAllowFail(&.{ "git", "rev-parse", "--short", "HEAD" }, &git_exit_code, .ignore) catch "unknown", " \r\n");
+
     const supported_targets = &.{
         std.Target.Query{ .cpu_arch = .x86, .os_tag = .windows, .abi = .gnu },
     };
@@ -38,6 +41,7 @@ pub fn build(b: *std.Build) void {
     });
 
     mod.addImport("minhook", minhook);
+    mod.addCMacro("OPENRBRVR_COMMIT", b.fmt("\"{s}\"", .{commit}));
     for (minhook.include_dirs.items) |dir| {
         mod.addIncludePath(dir.path);
     }
@@ -57,6 +61,7 @@ pub fn build(b: *std.Build) void {
         "src/Menu.cpp",
         "src/OpenVR.cpp",
         "src/OpenXR.cpp",
+        "src/PerfLog.cpp",
         "src/RBR.cpp",
         "src/RenderTarget.cpp",
         "src/VR.cpp",
