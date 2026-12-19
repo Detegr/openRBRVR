@@ -30,7 +30,7 @@ jobs:
       if: steps.cache-zig.outputs.cache-hit != 'true'
       run: |
         tarball='zig-x86_64-linux-0.16.0.tar.xz'
-        mirror=$(curl -fsSL https://ziglang.org/download/community-mirrors.txt | sed -n '1s|[[:space:]/]*$||p' || true)
+        mirror=$(curl -fsSL https://ziglang.org/download/community-mirrors.txt | head -n1 || true)
         curl -fsSL --connect-timeout 10 "${mirror}/${tarball}" -o zig.tar.xz \
           || curl -fsSL "https://ziglang.org/download/0.16.0/${tarball}" -o zig.tar.xz
         tar -xf zig.tar.xz
