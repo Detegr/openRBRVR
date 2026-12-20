@@ -334,8 +334,6 @@ OpenXR::OpenXR()
         throw std::runtime_error(std::format("OpenXR: Failed to enumerate extension properties, error: {}", xr_result_to_str(err)));
     }
 
-    HandTracking::add_extensions(available_extensions, extensions);
-
     if (auto ext = std::ranges::find_if(available_extensions, [](const XrExtensionProperties& p) {
             return std::string(p.extensionName) == "XR_KHR_win32_convert_performance_counter_time";
         });
@@ -393,6 +391,9 @@ OpenXR::OpenXR()
         }
     }
 
+    const auto extensions_without_hands = extensions.size();
+    HandTracking::add_extensions(available_extensions, extensions);
+
     XrInstanceCreateInfo instanceInfo = {
         .type = XR_TYPE_INSTANCE_CREATE_INFO,
         .next = nullptr,
@@ -405,10 +406,10 @@ OpenXR::OpenXR()
     };
 
     auto instance_result = xrCreateInstance(&instanceInfo, &instance);
-    if (XR_FAILED(instance_result) && HandTracking::remove_extensions(extensions)) {
+    if (XR_FAILED(instance_result) && extensions.size() > extensions_without_hands) {
         dbg("OpenXR instance creation with optional hand extensions failed; retrying without hands");
+        extensions.resize(extensions_without_hands);
         instanceInfo.enabledExtensionCount = static_cast<uint32_t>(extensions.size());
-        instanceInfo.enabledExtensionNames = extensions.data();
         instance_result = xrCreateInstance(&instanceInfo, &instance);
     }
     if (auto err = instance_result; err != XR_SUCCESS) {

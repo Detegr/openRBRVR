@@ -21,12 +21,20 @@ static bool valid_pose(const XrPosef& pose)
     return norm > 0.5f && norm < 1.5f;
 }
 
-static bool valid_joint(const XrHandJointLocationEXT& joint)
+static bool transform_joint(XrHandJointLocationEXT& joint, const glm::quat& reference_rotation, const glm::vec3& reference_position)
 {
+    // Older Meta runtimes can report valid joints without setting the tracked bits.
     constexpr auto valid = XR_SPACE_LOCATION_POSITION_VALID_BIT | XR_SPACE_LOCATION_ORIENTATION_VALID_BIT;
-    return (joint.locationFlags & valid) == valid
-        && valid_pose(joint.pose)
-        && joint.radius >= 0.0f && joint.radius < 0.1f;
+    if ((joint.locationFlags & valid) != valid || !valid_pose(joint.pose) || !(joint.radius >= 0.0f && joint.radius < 0.1f)) {
+        return false;
+    }
+
+    auto& pose = joint.pose;
+    const auto position = reference_position + reference_rotation * glm::vec3(pose.position.x, pose.position.y, pose.position.z);
+    const auto& q = pose.orientation;
+    const auto orientation = glm::normalize(reference_rotation * glm::normalize(glm::quat(q.w, q.x, q.y, q.z)));
+    pose = { { orientation.x, orientation.y, orientation.z, orientation.w }, { position.x, position.y, position.z } };
+    return valid_pose(pose);
 }
 
 template <typename Function>
@@ -52,13 +60,6 @@ void HandTracking::add_extensions(std::span<const XrExtensionProperties> availab
             extensions.push_back(XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME);
         }
     }
-}
-
-bool HandTracking::remove_extensions(std::vector<const char*>& extensions)
-{
-    return std::erase_if(extensions, [](std::string_view name) {
-        return name == XR_EXT_HAND_TRACKING_EXTENSION_NAME || name == XR_EXT_HAND_TRACKING_DATA_SOURCE_EXTENSION_NAME;
-    }) != 0;
 }
 
 void HandTracking::initialize(XrInstance instance, XrSystemId system, std::span<const char* const> extensions)
@@ -93,18 +94,13 @@ void HandTracking::initialize(XrInstance instance, XrSystemId system, std::span<
 
 void HandTracking::reset_frame()
 {
-    hide();
     hand_mesh.clear();
     hand_lighting.reset();
     hand_mesh_shaded = false;
-}
-
-void HandTracking::hide()
-{
     reference_flags = 0;
     reference_result = XR_SUCCESS;
     for (auto& hand : hand_states) {
-        hand.active = false;
+        hand.locate_result = XR_SUCCESS;
         hand.joints = { };
         hand.status = Status::NotLocated;
         hand.invalid_joint = -1;
@@ -113,8 +109,6 @@ void HandTracking::hide()
 
 void HandTracking::destroy_trackers()
 {
-    hide();
-
     for (auto& hand : hand_states) {
         if (hand.tracker && destroy) {
             destroy(hand.tracker);
@@ -145,11 +139,11 @@ void HandTracking::shutdown()
 
 void HandTracking::locate_joints(XrSession session, XrSpace reference_space, XrTime time)
 {
-    hide();
-
     if (!g::cfg.openxr_hand_tracking) {
-        destroy_trackers();
-        creation_attempted = false;
+        if (creation_attempted) {
+            destroy_trackers();
+            creation_attempted = false;
+        }
         return;
     }
 
@@ -188,7 +182,7 @@ void HandTracking::locate_joints(XrSession session, XrSpace reference_space, XrT
         }
         dbg("Hand trackers created");
     }
-    if (!this->enabled()) {
+    if (!enabled()) {
         return;
     }
 
@@ -201,7 +195,6 @@ void HandTracking::locate_joints(XrSession session, XrSpace reference_space, XrT
     if (XR_FAILED(reference_result) || (reference_flags & valid) != valid || !valid_pose(reference.pose)) {
         for (auto& hand : hand_states)
             hand.status = Status::InvalidReference;
-        log_status();
         return;
     }
     const auto& rq = reference.pose.orientation;
@@ -228,57 +221,36 @@ void HandTracking::locate_joints(XrSession session, XrSpace reference_space, XrT
             }
             continue;
         }
-        if (!locations.isActive) {
+        if (!locations.isActive || (use_unobstructed_source && !source.isActive)) {
             hand.status = Status::Inactive;
             continue;
         }
-        if (use_unobstructed_source) {
-            if (!source.isActive) {
-                hand.status = Status::Inactive;
-                continue;
-            }
-            if (source.dataSource != XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT) {
-                hand.status = Status::ControllerSource;
-                continue;
-            }
+        if (use_unobstructed_source && source.dataSource != XR_HAND_TRACKING_DATA_SOURCE_UNOBSTRUCTED_EXT) {
+            hand.status = Status::ControllerSource;
+            continue;
         }
 
-        // Older Meta runtimes can report valid joints without setting the tracked bits.
-        const auto invalid = std::ranges::find_if_not(hand.joints, valid_joint);
-        hand.active = invalid == hand.joints.end();
-        hand.status = hand.active ? Status::Tracked : Status::InvalidJoints;
-        if (!hand.active)
-            hand.invalid_joint = static_cast<int>(invalid - hand.joints.begin());
-        if (hand.active) {
-            for (size_t i = 0; i < hand.joints.size(); ++i) {
-                auto& pose = hand.joints[i].pose;
-                const auto position = reference_position + reference_rotation * glm::vec3(pose.position.x, pose.position.y, pose.position.z);
-                const auto& q = pose.orientation;
-                const auto orientation = glm::normalize(reference_rotation * glm::normalize(glm::quat(q.w, q.x, q.y, q.z)));
-                pose = { { orientation.x, orientation.y, orientation.z, orientation.w }, { position.x, position.y, position.z } };
-                if (!valid_pose(pose)) {
-                    hand.active = false;
-                    hand.status = Status::InvalidJoints;
-                    hand.invalid_joint = static_cast<int>(i);
-                    break;
-                }
+        hand.status = Status::Tracked;
+        for (size_t i = 0; i < hand.joints.size(); ++i) {
+            if (!transform_joint(hand.joints[i], reference_rotation, reference_position)) {
+                hand.status = Status::InvalidJoints;
+                hand.invalid_joint = static_cast<int>(i);
+                break;
             }
         }
     }
-    log_status();
 }
 
-static const char* hand_status_name(HandTracking::Status status)
+const char* HandTracking::hand_status_name(Status status)
 {
-    using enum HandTracking::Status;
     switch (status) {
-        case NotLocated: return "not located";
-        case Inactive: return "inactive";
-        case LocateFailed: return "locate failed";
-        case ControllerSource: return "controller source";
-        case InvalidReference: return "invalid head pose";
-        case InvalidJoints: return "invalid joints";
-        case Tracked: return "tracked";
+        case Status::NotLocated: return "not located";
+        case Status::Inactive: return "inactive";
+        case Status::LocateFailed: return "locate failed";
+        case Status::ControllerSource: return "controller source";
+        case Status::InvalidReference: return "invalid head pose";
+        case Status::InvalidJoints: return "invalid joints";
+        case Status::Tracked: return "tracked";
     }
     return "unknown";
 }
@@ -292,14 +264,24 @@ std::string HandTracking::status() const
     return std::format("Left: {}, Right: {}", hand_status_name(hand_states[0].status), hand_status_name(hand_states[1].status));
 }
 
-void HandTracking::log_status()
+static bool five_seconds_elapsed(std::chrono::steady_clock::time_point& last)
 {
     const auto now = std::chrono::steady_clock::now();
-    if (now - last_status_log < std::chrono::seconds(5))
+    if (now - last < std::chrono::seconds(5))
+        return false;
+    last = now;
+    return true;
+}
+
+void HandTracking::log_status(XrViewStateFlags view_flags, bool eligible) const
+{
+    dbg(std::format("Hand frame: {}; mode={}, cockpit={}, render3d={}, 3dof={}, viewFlags={}, eligible={}, vertices={}, quadViews={}, multiview={}",
+        status(), static_cast<int>(rbr::get_game_mode()), rbr::is_using_cockpit_camera(), rbr::is_rendering_3d(), g::cfg.threedof,
+        view_flags, eligible, hand_mesh.vertices.size(), g::cfg.quad_view_rendering, dx::multiview_rendering_enabled()));
+    if (!enabled())
         return;
-    last_status_log = now;
-    dbg(std::format("Hand joints: {}; locate results L={}, R={}; coordinates=VIEW -> LOCAL, headLocateResult={}, headFlags={}",
-        status(), static_cast<int>(hand_states[0].locate_result), static_cast<int>(hand_states[1].locate_result),
+    dbg(std::format("Hand joints: locate results L={}, R={}; coordinates=VIEW -> LOCAL, headLocateResult={}, headFlags={}",
+        static_cast<int>(hand_states[0].locate_result), static_cast<int>(hand_states[1].locate_result),
         static_cast<int>(reference_result), reference_flags));
     for (size_t i = 0; i < hand_states.size(); ++i) {
         const auto& hand = hand_states[i];
@@ -331,18 +313,14 @@ void HandTracking::update(XrSession session, XrSpace reference_space, XrTime tim
     const bool eligible = (view_flags & required) == required && should_render_hands();
     if (eligible) {
         for (size_t i = 0; i < hand_states.size(); ++i) {
-            if (hand_states[i].active) {
+            if (hand_states[i].status == Status::Tracked) {
                 append_hand_mesh(hand_states[i].joints, i == 0 ? XR_HAND_LEFT_EXT : XR_HAND_RIGHT_EXT, hand_mesh);
             }
         }
     }
 
-    const auto now = std::chrono::steady_clock::now();
-    if (g::cfg.openxr_hand_tracking && now - last_hand_frame_log >= std::chrono::seconds(5)) {
-        last_hand_frame_log = now;
-        dbg(std::format("Hand frame: {}; mode={}, cockpit={}, render3d={}, 3dof={}, viewFlags={}, eligible={}, vertices={}, quadViews={}, multiview={}",
-            status(), static_cast<int>(rbr::get_game_mode()), rbr::is_using_cockpit_camera(), rbr::is_rendering_3d(), g::cfg.threedof,
-            view_flags, eligible, hand_mesh.vertices.size(), g::cfg.quad_view_rendering, dx::multiview_rendering_enabled()));
+    if (g::cfg.openxr_hand_tracking && five_seconds_elapsed(last_hand_frame_log)) {
+        log_status(view_flags, eligible);
     }
 }
 
@@ -397,9 +375,7 @@ void HandTracking::capture_lighting(IDirect3DDevice9* dev, const M4& game_view)
 
 void HandTracking::log_draw_error(RenderTarget target, const char* operation, HRESULT result)
 {
-    const auto now = std::chrono::steady_clock::now();
-    if (now - last_hand_draw_log[target] >= std::chrono::seconds(5)) {
-        last_hand_draw_log[target] = now;
+    if (five_seconds_elapsed(last_hand_draw_log[target])) {
         dbg(std::format("Hand draw failed: {} returned 0x{:08x}; eye={}", operation,
             static_cast<uint32_t>(result), static_cast<int>(target)));
     }
@@ -418,28 +394,22 @@ void HandTracking::render(IDirect3DDevice9* dev, RenderTarget target, const VRIn
         return;
     }
 
-    if (!glove_texture) {
-        const auto now = std::chrono::steady_clock::now();
-        if (now - last_glove_texture_attempt < std::chrono::seconds(5)) {
-            return;
-        }
-        last_glove_texture_attempt = now;
-
+    if (!glove_texture && five_seconds_elapsed(last_glove_texture_attempt)) {
         glove_texture = load_hand_texture(dev, "glove.dds");
-        if (!glove_texture) {
-            return;
-        }
+    }
+    if (!glove_texture) {
+        return;
     }
 
     IDirect3DStateBlock9* saved = nullptr;
-    if (const auto result = dev->CreateStateBlock(D3DSBT_ALL, &saved); FAILED(result)) {
+    if (const auto result = dev->CreateStateBlock(D3DSBT_ALL, &saved); result != D3D_OK) {
         log_draw_error(target, "CreateStateBlock", result);
         return;
     }
 
     const auto begin_scene = dev->BeginScene();
     // DXVK returns INVALIDCALL if the game already has a scene open.
-    if (FAILED(begin_scene) && begin_scene != D3DERR_INVALIDCALL) {
+    if (begin_scene != D3D_OK && begin_scene != D3DERR_INVALIDCALL) {
         saved->Release();
         log_draw_error(target, "BeginScene", begin_scene);
         return;
@@ -448,7 +418,7 @@ void HandTracking::render(IDirect3DDevice9* dev, RenderTarget target, const VRIn
     HRESULT first_failure = D3D_OK;
     const char* failed_operation = "Hand draw setup";
     const auto check = [&](HRESULT result, const char* operation = "Hand draw setup") {
-        if (FAILED(result) && SUCCEEDED(first_failure)) {
+        if (result != D3D_OK && first_failure == D3D_OK) {
             first_failure = result;
             failed_operation = operation;
         }
@@ -514,7 +484,7 @@ void HandTracking::render(IDirect3DDevice9* dev, RenderTarget target, const VRIn
     check(dev->SetSamplerState(0, D3DSAMP_MAXMIPLEVEL, 0));
     check(dev->SetSamplerState(0, D3DSAMP_SRGBTEXTURE, FALSE));
 
-    if (SUCCEEDED(first_failure)) {
+    if (first_failure == D3D_OK) {
         if (!hand_mesh_shaded) {
             shade_hand_mesh(hand_mesh, hand_lighting);
             hand_mesh_shaded = true;
@@ -524,12 +494,12 @@ void HandTracking::render(IDirect3DDevice9* dev, RenderTarget target, const VRIn
                   hand_mesh.vertices.data(), sizeof(HandVertex)),
             "DrawIndexedPrimitiveUP");
     }
-    if (SUCCEEDED(begin_scene)) {
+    if (begin_scene == D3D_OK) {
         check(dev->EndScene(), "EndScene");
     }
     check(saved->Apply(), "RestoreState");
     saved->Release();
-    if (FAILED(first_failure)) {
+    if (first_failure != D3D_OK) {
         log_draw_error(target, failed_operation, first_failure);
     }
 }

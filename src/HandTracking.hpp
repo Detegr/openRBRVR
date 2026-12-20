@@ -12,16 +12,7 @@ class VRInterface;
 // Independent of the controller actions used by motion compensation.
 class HandTracking {
 public:
-    enum class Status { NotLocated,
-        Inactive,
-        LocateFailed,
-        ControllerSource,
-        InvalidReference,
-        InvalidJoints,
-        Tracked };
-
     static void add_extensions(std::span<const XrExtensionProperties> available, std::vector<const char*>& extensions);
-    static bool remove_extensions(std::vector<const char*>& extensions);
     void initialize(XrInstance instance, XrSystemId system, std::span<const char* const> extensions);
     void reset_frame();
     void update(XrSession session, XrSpace reference_space, XrTime time, XrViewStateFlags view_flags);
@@ -33,10 +24,17 @@ public:
     std::string status() const;
 
 private:
+    enum class Status { NotLocated,
+        Inactive,
+        LocateFailed,
+        ControllerSource,
+        InvalidReference,
+        InvalidJoints,
+        Tracked };
+
     struct Hand {
         XrHandTrackerEXT tracker = XR_NULL_HANDLE;
         std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints { };
-        bool active = false;
         bool locate_error_reported = false;
         Status status = Status::NotLocated;
         XrResult locate_result = XR_SUCCESS;
@@ -52,12 +50,11 @@ private:
     std::array<std::chrono::steady_clock::time_point, 4> last_hand_draw_log { };
 
     void log_draw_error(RenderTarget target, const char* operation, HRESULT result);
-    void hide();
+    static const char* hand_status_name(Status status);
     // Locate in view space and transform joints into the rendering reference space.
     void locate_joints(XrSession session, XrSpace reference_space, XrTime time);
     void destroy_trackers();
-    void log_status();
-    std::chrono::steady_clock::time_point last_status_log { };
+    void log_status(XrViewStateFlags view_flags, bool eligible) const;
     bool tracking_supported = false;
     bool use_unobstructed_source = false;
     bool creation_attempted = false;
