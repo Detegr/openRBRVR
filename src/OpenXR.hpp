@@ -11,7 +11,7 @@
 #include <optional>
 
 #include "Config.hpp"
-#include "HandMesh.hpp"
+#include "HandTracking.hpp"
 #include "VR.hpp"
 #include <array>
 #include <atomic>
@@ -61,14 +61,6 @@ private:
     InputState input_state; // For sending poses to OpenXR-MotionCompensation https://github.com/BuzzteeBear/OpenXR-MotionCompensation
     bool reset_view_requested;
     HandTracking hand_tracking;
-    HandMesh hand_mesh;
-    std::optional<HandLighting> hand_lighting;
-    bool hand_mesh_shaded = false;
-    IDirect3DTexture9* glove_texture = nullptr;
-    std::chrono::steady_clock::time_point last_glove_texture_attempt { };
-    std::chrono::steady_clock::time_point last_hand_frame_log { };
-    std::array<std::chrono::steady_clock::time_point, 4> last_hand_draw_log { };
-    XrViewStateFlags hand_view_flags = 0;
     // Shared 2D render targets (GameMenu, Overlay)
     std::array<ID3D11Texture2D*, shared_render_target_count> overlay_textures { };
     std::array<HANDLE, shared_render_target_count> overlay_handles { };
@@ -120,7 +112,7 @@ private:
     size_t overlay_swapchain_index() const { return swapchains.size() - 1; }
     void apply_prediction_dampening();
     std::optional<XrViewState> update_views();
-    bool update_poses();
+    XrViewStateFlags update_poses();
     bool get_projection_matrix(XrViewState view_state);
     void recenter_view();
     bool synchronize_graphics_apis(bool wait_for_cpu = false);
@@ -133,8 +125,6 @@ private:
     bool set_interaction_profile_bindings();
     std::vector<XrInteractionProfileSuggestedBinding> get_supported_interaction_profiles(const std::array<XrActionSuggestedBinding, 2>& bindings);
     void update_motion_compensation_input();
-    void update_hands(bool valid_views);
-    void log_hand_draw_error(RenderTarget target, const char* operation, HRESULT result);
 
 public:
     OpenXR();
@@ -157,8 +147,8 @@ public:
     void submit_frames_to_hmd(IDirect3DDevice9* dev) override;
     void stop_watchdog();
     void reset_view() override;
-    void render_hands(IDirect3DDevice9* dev, RenderTarget target) override;
-    void capture_hand_lighting(IDirect3DDevice9* dev, const M4& game_view);
+    void render_hands(IDirect3DDevice9* dev, RenderTarget target) override { hand_tracking.render(dev, target, *this); }
+    void capture_hand_lighting(IDirect3DDevice9* dev, const M4& game_view) { hand_tracking.capture_lighting(dev, game_view); }
     bool supports_hand_tracking() const override { return hand_tracking.supported(); }
     std::string get_hand_tracking_status() const override { return hand_tracking.status(); }
     FrameTimingInfo get_frame_timing() override;

@@ -1,7 +1,8 @@
 #pragma once
 
-#include "HandTracking.hpp"
 #include "Util.hpp"
+#include <array>
+#include <openxr.h>
 #include <optional>
 #include <span>
 #include <vector>
@@ -49,5 +50,5 @@ struct HandModel {
 const HandModel& hand_model(XrHandEXT side);
 
 // Append the posed hand in the same reference space as the OpenXR views.
-void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& mesh);
+void append_hand_mesh(std::span<const XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints, XrHandEXT side, HandMesh& mesh);
 void shade_hand_mesh(HandMesh& mesh, const std::optional<HandLighting>& lighting);

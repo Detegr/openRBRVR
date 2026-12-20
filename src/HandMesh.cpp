@@ -2,11 +2,8 @@
 #include <algorithm>
 #include <cmath>
 
-void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& mesh)
+void append_hand_mesh(std::span<const XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints, XrHandEXT side, HandMesh& mesh)
 {
-    if (!hand.active) {
-        return;
-    }
     const auto& model = hand_model(side);
     // Keep the combined mesh within the 16-bit index limit.
     if (mesh.vertices.size() + model.vertices.size() > UINT16_MAX) {
@@ -14,7 +11,7 @@ void append_hand_mesh(const HandTracking::Hand& hand, XrHandEXT side, HandMesh& 
     }
     std::array<M4, XR_HAND_JOINT_COUNT_EXT> skin;
     for (size_t i = 0; i < skin.size(); ++i) {
-        const auto& pose = hand.joints[i].pose;
+        const auto& pose = joints[i].pose;
         const auto& q = pose.orientation;
         auto transform = glm::mat4_cast(glm::normalize(glm::quat(q.w, q.x, q.y, q.z)));
         transform[3] = { pose.position.x, pose.position.y, pose.position.z, 1.0f };

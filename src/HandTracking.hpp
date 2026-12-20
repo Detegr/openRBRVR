@@ -1,9 +1,13 @@
 #pragma once
 
+#include "HandMesh.hpp"
+#include "RenderTarget.hpp"
 #include <array>
 #include <chrono>
 #include <openxr.h>
 #include <string>
+
+class VRInterface;
 
 // Independent of the controller actions used by motion compensation.
 class HandTracking {
@@ -15,6 +19,20 @@ public:
         InvalidReference,
         InvalidJoints,
         Tracked };
+
+    static void add_extensions(std::span<const XrExtensionProperties> available, std::vector<const char*>& extensions);
+    static bool remove_extensions(std::vector<const char*>& extensions);
+    void initialize(XrInstance instance, XrSystemId system, std::span<const char* const> extensions);
+    void reset_frame();
+    void update(XrSession session, XrSpace reference_space, XrTime time, XrViewStateFlags view_flags);
+    void capture_lighting(IDirect3DDevice9* dev, const M4& game_view);
+    void render(IDirect3DDevice9* dev, RenderTarget target, const VRInterface& vr);
+    void shutdown();
+    bool supported() const { return tracking_supported; }
+    bool enabled() const { return view_space && hand_states[0].tracker && hand_states[1].tracker; }
+    std::string status() const;
+
+private:
     struct Hand {
         XrHandTrackerEXT tracker = XR_NULL_HANDLE;
         std::array<XrHandJointLocationEXT, XR_HAND_JOINT_COUNT_EXT> joints { };
@@ -25,19 +43,18 @@ public:
         int invalid_joint = -1;
     };
 
-    void initialize(XrInstance instance, XrSystemId system, bool data_source_extension_enabled);
+    HandMesh hand_mesh;
+    std::optional<HandLighting> hand_lighting;
+    bool hand_mesh_shaded = false;
+    IDirect3DTexture9* glove_texture = nullptr;
+    std::chrono::steady_clock::time_point last_glove_texture_attempt { };
+    std::chrono::steady_clock::time_point last_hand_frame_log { };
+    std::array<std::chrono::steady_clock::time_point, 4> last_hand_draw_log { };
 
-    // Locate joints in an identity view space, then convert through the view
-    // pose returned by the API layer into the current rendering reference space.
-    void update(XrSession session, XrSpace reference_space, XrTime time);
+    void log_draw_error(RenderTarget target, const char* operation, HRESULT result);
     void hide();
-    void shutdown();
-    bool supported() const { return tracking_supported; }
-    bool enabled() const { return view_space && hand_states[0].tracker && hand_states[1].tracker; }
-    const std::array<Hand, 2>& hands() const { return hand_states; }
-    std::string status() const;
-
-private:
+    // Locate in view space and transform joints into the rendering reference space.
+    void locate_joints(XrSession session, XrSpace reference_space, XrTime time);
     void destroy_trackers();
     void log_status();
     std::chrono::steady_clock::time_point last_status_log { };
