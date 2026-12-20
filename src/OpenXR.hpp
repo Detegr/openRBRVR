@@ -97,8 +97,6 @@ private:
     void run_watchdog(std::stop_token stop);
     bool wait_and_begin_frame(XrFrameState& state);
     bool end_frame(XrTime display_time);
-    void prepare_swapchain_images(IDirect3DDevice9* dev);
-    void cache_frame_layers();
 
     PFN_xrConvertWin32PerformanceCounterToTimeKHR xr_convert_win32_performance_counter_to_time;
 
@@ -113,14 +111,19 @@ private:
 
     GpuTimer gpu_timer;
 
-    XrSwapchainImageD3D11KHR& acquire_swapchain_image(RenderTarget tgt);
-    ID3D11Texture2D* acquire_overlay_image_texture();
+    void resolve_eye_surfaces(IDirect3DDevice9* dev);
+    ID3D11Texture2D* acquire_swapchain_image(size_t index);
+    bool wait_swapchain_image(size_t index);
+    bool release_swapchain_image(size_t index);
+    bool copy_swapchain_images();
+    void cache_frame_layers();
     size_t overlay_swapchain_index() const { return swapchains.size() - 1; }
+    void apply_prediction_dampening();
     std::optional<XrViewState> update_views();
     bool update_poses();
     bool get_projection_matrix(XrViewState view_state);
     void recenter_view();
-    void synchronize_graphics_apis(bool wait_for_cpu = false);
+    bool synchronize_graphics_apis(bool wait_for_cpu = false);
     OpenXRRenderContext* xr_context()
     {
         return reinterpret_cast<OpenXRRenderContext*>(current_render_context->ext);

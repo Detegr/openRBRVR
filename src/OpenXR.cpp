@@ -995,48 +995,47 @@ void OpenXR::update_motion_compensation_input()
     }
 }
 
-XrSwapchainImageD3D11KHR& OpenXR::acquire_swapchain_image(RenderTarget tgt)
-{
-    XrSwapchainImageAcquireInfo acquire_info = {
-        .type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO,
-        .next = nullptr,
-    };
-
-    uint32_t idx;
-    if (auto err = xrAcquireSwapchainImage(swapchains[tgt], &acquire_info, &idx); err != XR_SUCCESS) {
-        dbg(std::format("Could not acquire swapchain image: {}", XrResultToString(instance, err)));
-    }
-
-    return swapchain_images[tgt][idx];
-}
-
 static void resolve_msaa(IDirect3DDevice9* dev, RenderContext* ctx, RenderTarget tgt)
 {
     IDirect3DSurface9* surface;
-    if (ctx->dx_texture[tgt]->GetSurfaceLevel(0, &surface) != D3D_OK) {
+    if (ctx->dx_texture[tgt]->GetSurfaceLevel(0, &surface) == D3D_OK) {
+        dev->StretchRect(ctx->dx_surface[tgt], nullptr, surface, nullptr, D3DTEXF_NONE);
+        surface->Release();
+    } else {
         dbg("Resolve MSAA: failed to get surface");
-        return;
     }
-    dev->StretchRect(ctx->dx_surface[tgt], nullptr, surface, nullptr, D3DTEXF_NONE);
-    surface->Release();
 }
 
 static void copy_multiview_surfaces(RenderContext* ctx, RenderTarget left, RenderTarget right)
 {
-    IDirect3DSurface9 *left_eye, *right_eye;
-    if (ctx->dx_texture[left]->GetSurfaceLevel(0, &left_eye) != D3D_OK) {
+    IDirect3DSurface9* eyes[2];
+    if (ctx->dx_texture[left]->GetSurfaceLevel(0, &eyes[0]) != D3D_OK) {
         dbg("Failed to get left eye surface");
-        return;
-    }
-    if (ctx->dx_texture[right]->GetSurfaceLevel(0, &right_eye) != D3D_OK) {
+    } else if (ctx->dx_texture[right]->GetSurfaceLevel(0, &eyes[1]) != D3D_OK) {
         dbg("Failed to get right eye surface");
-        left_eye->Release();
-        return;
+        eyes[0]->Release();
+    } else {
+        g::d3d_vr->CopySurfaceLayers(ctx->dx_surface[left], eyes, 2);
+        eyes[0]->Release();
+        eyes[1]->Release();
     }
-    IDirect3DSurface9* eyes[2] = { left_eye, right_eye };
-    g::d3d_vr->CopySurfaceLayers(ctx->dx_surface[left], eyes, 2);
-    left_eye->Release();
-    right_eye->Release();
+}
+
+void OpenXR::resolve_eye_surfaces(IDirect3DDevice9* dev)
+{
+    const bool multiview = dx::multiview_rendering_enabled();
+    const auto resolve_pair = [&](RenderTarget left, RenderTarget right) {
+        if (multiview) {
+            copy_multiview_surfaces(current_render_context, left, right);
+        } else {
+            resolve_msaa(dev, current_render_context, left);
+            resolve_msaa(dev, current_render_context, right);
+        }
+    };
+    resolve_pair(LeftEye, RightEye);
+    if (g::cfg.quad_view_rendering) {
+        resolve_pair(FocusLeft, FocusRight);
+    }
 }
 
 void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
@@ -1050,135 +1049,101 @@ void OpenXR::prepare_frames_for_hmd(IDirect3DDevice9* dev)
     if (phase == FramePhase::Rendering) {
         phase = FramePhase::Submitting;
         lock.unlock();
-        prepare_swapchain_images(dev);
+
+        resolve_eye_surfaces(dev);
+        gpu_timer.end();
+        if (!synchronize_graphics_apis() || !copy_swapchain_images()) {
+            // Close the frame without submitting or replaying a partial set of views.
+            lock.lock();
+            last_layers.count = 0;
+            end_frame(frame_state.predictedDisplayTime);
+            phase = FramePhase::Idle;
+        }
     }
 }
 
-void OpenXR::prepare_swapchain_images(IDirect3DDevice9* dev)
+ID3D11Texture2D* OpenXR::acquire_swapchain_image(size_t index)
 {
-    prepared_overlay_target.reset();
-    const auto msaa_enabled = current_render_context->msaa != D3DMULTISAMPLE_NONE;
-    const auto peripheral_msaa_enabled = g::cfg.quad_view_rendering && g::cfg.peripheral_msaa != D3DMULTISAMPLE_NONE;
-    if (dx::multiview_rendering_enabled()) {
-        // MSAA is resolved in the process, if needed
-        copy_multiview_surfaces(g::vr->get_current_render_context(), LeftEye, RightEye);
-        if (g::cfg.quad_view_rendering) {
-            copy_multiview_surfaces(g::vr->get_current_render_context(), FocusLeft, FocusRight);
-        }
+    const XrSwapchainImageAcquireInfo info = { .type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
+    uint32_t image;
+    ID3D11Texture2D* texture = nullptr;
+    if (auto res = xrAcquireSwapchainImage(swapchains[index], &info, &image); res == XR_SUCCESS) {
+        texture = swapchain_images[index][image].texture;
     } else {
-        resolve_msaa(dev, current_render_context, LeftEye);
-        resolve_msaa(dev, current_render_context, RightEye);
-        if (g::cfg.quad_view_rendering) {
-            resolve_msaa(dev, current_render_context, FocusLeft);
-            resolve_msaa(dev, current_render_context, FocusRight);
-        }
+        dbg(std::format("xrAcquireSwapchainImage ({}): {}", index, XrResultToString(instance, res)));
     }
-
-    // Submit the D3D9 work and its end timestamp before the OpenXR image waits.
-    gpu_timer.end();
-    synchronize_graphics_apis();
-
-    auto& left = acquire_swapchain_image(LeftEye);
-    auto& right = acquire_swapchain_image(RightEye);
-
-    XrSwapchainImageD3D11KHR focus_left;
-    XrSwapchainImageD3D11KHR focus_right;
-    if (g::cfg.quad_view_rendering) {
-        focus_left = acquire_swapchain_image(FocusLeft);
-        focus_right = acquire_swapchain_image(FocusRight);
-    }
-
-    XrSwapchainImageWaitInfo info = {
-        .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
-        .next = nullptr,
-        .timeout = XR_INFINITE_DURATION,
-    };
-    XrSwapchainImageReleaseInfo release_info = {
-        .type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO,
-        .next = nullptr,
-    };
-
-    if (auto res = xrWaitSwapchainImage(swapchains[LeftEye], &info); res != XR_SUCCESS) {
-        dbg(std::format("xrWaitSwapchainImage (left): {}", XrResultToString(instance, res)));
-        return;
-    }
-    if (auto res = xrWaitSwapchainImage(swapchains[RightEye], &info); res != XR_SUCCESS) {
-        dbg(std::format("xrWaitSwapchainImage (right): {}", XrResultToString(instance, res)));
-        xrReleaseSwapchainImage(swapchains[LeftEye], &release_info);
-        return;
-    }
-
-    if (g::cfg.quad_view_rendering) {
-        if (auto res = xrWaitSwapchainImage(swapchains[FocusLeft], &info); res != XR_SUCCESS) {
-            dbg(std::format("xrWaitSwapchainImage (focus left): {}", XrResultToString(instance, res)));
-            return;
-        }
-        if (auto res = xrWaitSwapchainImage(swapchains[FocusRight], &info); res != XR_SUCCESS) {
-            dbg(std::format("xrWaitSwapchainImage (focus right): {}", XrResultToString(instance, res)));
-            return;
-        }
-    }
-
-    // Copy shared textures to the top-left corner of the OpenXR textures.
-    // The swapchain images may be larger than the current render context's resolution.
-    g::d3d11_ctx->CopySubresourceRegion(left.texture, 0, 0, 0, 0, xr_context()->shared_textures[LeftEye], 0, nullptr);
-    g::d3d11_ctx->CopySubresourceRegion(right.texture, 0, 0, 0, 0, xr_context()->shared_textures[RightEye], 0, nullptr);
-
-    if (g::cfg.quad_view_rendering) {
-        g::d3d11_ctx->CopySubresourceRegion(focus_left.texture, 0, 0, 0, 0, xr_context()->shared_textures[FocusLeft], 0, nullptr);
-        g::d3d11_ctx->CopySubresourceRegion(focus_right.texture, 0, 0, 0, 0, xr_context()->shared_textures[FocusRight], 0, nullptr);
-    }
-
-    const auto overlay_target = g::current_2d_render_target;
-    auto* overlay_image = menu_composition_layer && overlay_target ? acquire_overlay_image_texture() : nullptr;
-    if (overlay_image) {
-        g::d3d11_ctx->CopySubresourceRegion(overlay_image, 0, 0, 0, 0, overlay_textures[shared_render_target_index(*overlay_target)], 0, nullptr);
-    }
-
-    // Make sure D3D11 side of work is done before displaying the textures to the HMD
-    g::d3d11_ctx->Flush();
-
-    if (g::cfg.quad_view_rendering) {
-        xrReleaseSwapchainImage(swapchains[FocusLeft], &release_info);
-        xrReleaseSwapchainImage(swapchains[FocusRight], &release_info);
-    }
-
-    xrReleaseSwapchainImage(swapchains[LeftEye], &release_info);
-    xrReleaseSwapchainImage(swapchains[RightEye], &release_info);
-
-    if (overlay_image) {
-        if (auto res = xrReleaseSwapchainImage(swapchains[overlay_swapchain_index()], &release_info); res != XR_SUCCESS) {
-            dbg(std::format("xrReleaseSwapchainImage (overlay): {}", XrResultToString(instance, res)));
-        } else {
-            prepared_overlay_target = overlay_target;
-        }
-    }
+    return texture;
 }
 
-ID3D11Texture2D* OpenXR::acquire_overlay_image_texture()
+bool OpenXR::wait_swapchain_image(size_t index)
 {
-    const auto index = overlay_swapchain_index();
-    const auto swapchain = swapchains[index];
-    const XrSwapchainImageAcquireInfo acquire_info = { .type = XR_TYPE_SWAPCHAIN_IMAGE_ACQUIRE_INFO };
-    uint32_t image_index;
-    if (auto res = xrAcquireSwapchainImage(swapchain, &acquire_info, &image_index); res != XR_SUCCESS) {
-        dbg(std::format("xrAcquireSwapchainImage (overlay): {}", XrResultToString(instance, res)));
-        return nullptr;
-    }
-
-    const XrSwapchainImageWaitInfo wait_info = {
+    const XrSwapchainImageWaitInfo info = {
         .type = XR_TYPE_SWAPCHAIN_IMAGE_WAIT_INFO,
         .timeout = XR_INFINITE_DURATION,
     };
-    if (auto res = xrWaitSwapchainImage(swapchain, &wait_info); res != XR_SUCCESS) {
-        dbg(std::format("xrWaitSwapchainImage (overlay): {}", XrResultToString(instance, res)));
-        return nullptr;
+    const auto res = xrWaitSwapchainImage(swapchains[index], &info);
+    if (res != XR_SUCCESS) {
+        dbg(std::format("xrWaitSwapchainImage ({}): {}", index, XrResultToString(instance, res)));
     }
-
-    return swapchain_images[index][image_index].texture;
+    return res == XR_SUCCESS;
 }
 
-void OpenXR::synchronize_graphics_apis(bool wait_for_cpu)
+bool OpenXR::release_swapchain_image(size_t index)
+{
+    const XrSwapchainImageReleaseInfo info = { .type = XR_TYPE_SWAPCHAIN_IMAGE_RELEASE_INFO };
+    const auto res = xrReleaseSwapchainImage(swapchains[index], &info);
+    if (res != XR_SUCCESS) {
+        dbg(std::format("xrReleaseSwapchainImage ({}): {}", index, XrResultToString(instance, res)));
+    }
+    return res == XR_SUCCESS;
+}
+
+bool OpenXR::copy_swapchain_images()
+{
+    const size_t view_count = g::cfg.quad_view_rendering ? 4 : 2;
+    std::array<ID3D11Texture2D*, 4> eyes {};
+    for (size_t i = 0; i < view_count; ++i) {
+        eyes[i] = acquire_swapchain_image(i);
+    }
+
+    // Wait on every acquired image so we can release the others if one fails.
+    bool ready = true;
+    for (size_t i = 0; i < view_count; ++i) {
+        if (!eyes[i] || !wait_swapchain_image(i)) {
+            eyes[i] = nullptr;
+            ready = false;
+        }
+    }
+
+    prepared_overlay_target.reset();
+    if (ready) {
+        // Swapchains can be larger than the current render context. Copy to the top left.
+        for (size_t i = 0; i < view_count; ++i) {
+            g::d3d11_ctx->CopySubresourceRegion(eyes[i], 0, 0, 0, 0, xr_context()->shared_textures[i], 0, nullptr);
+        }
+        if (menu_composition_layer && g::current_2d_render_target) {
+            const auto index = overlay_swapchain_index();
+            if (auto* image = acquire_swapchain_image(index); image && wait_swapchain_image(index)) {
+                prepared_overlay_target = g::current_2d_render_target;
+                auto* texture = overlay_textures[shared_render_target_index(*prepared_overlay_target)];
+                g::d3d11_ctx->CopySubresourceRegion(image, 0, 0, 0, 0, texture, 0, nullptr);
+            }
+        }
+        g::d3d11_ctx->Flush();
+    }
+
+    for (size_t i = 0; i < view_count; ++i) {
+        if (eyes[i] && !release_swapchain_image(i)) {
+            ready = false;
+        }
+    }
+    if (prepared_overlay_target && !release_swapchain_image(overlay_swapchain_index())) {
+        prepared_overlay_target.reset();
+    }
+    return ready;
+}
+
+bool OpenXR::synchronize_graphics_apis(bool wait_for_cpu)
 {
     cross_api_fence.value += 1;
 
@@ -1187,14 +1152,18 @@ void OpenXR::synchronize_graphics_apis(bool wait_for_cpu)
     const auto signal_result = g::d3d_vr->SignalFence(cross_api_fence.value);
     g::d3d_vr->UnlockSubmissionQueue();
 
+    bool synchronized = false;
     if (signal_result != D3D_OK) [[unlikely]] {
         dbg(std::format("Failed to signal shared semaphore: {}", signal_result));
-        return;
+    } else {
+        const auto result = g::d3d11_ctx->Wait(cross_api_fence.fence, cross_api_fence.value);
+        synchronized = result == D3D_OK;
+        if (!synchronized) {
+            dbg(std::format("Failed to wait shared semaphore: {}", result));
+        }
     }
-    if (auto ret = g::d3d11_ctx->Wait(cross_api_fence.fence, cross_api_fence.value); ret != D3D_OK) {
-        dbg(std::format("Failed to wait shared semaphore: {}", ret));
-    }
-    if (wait_for_cpu) [[unlikely]] {
+
+    if (wait_for_cpu && signal_result == D3D_OK) [[unlikely]] {
         if (HANDLE evt = CreateEventEx(nullptr, nullptr, 0, EVENT_ALL_ACCESS)) {
             if (cross_api_fence.fence->SetEventOnCompletion(cross_api_fence.value, evt) == D3D_OK) {
                 WaitForSingleObject(evt, INFINITE);
@@ -1202,6 +1171,7 @@ void OpenXR::synchronize_graphics_apis(bool wait_for_cpu)
             CloseHandle(evt);
         }
     }
+    return synchronized;
 }
 
 void OpenXR::submit_frames_to_hmd(IDirect3DDevice9* dev)
@@ -1403,28 +1373,8 @@ std::optional<XrViewState> OpenXR::update_views()
     return view_state;
 }
 
-bool OpenXR::update_vr_poses()
+void OpenXR::apply_prediction_dampening()
 {
-    auto lock = lock_frame();
-    phase = FramePhase::Idle;
-    hand_tracking.hide();
-    hand_mesh.clear();
-    hand_lighting.reset();
-    hand_mesh_shaded = false;
-    if (g::cfg.openxr_motion_compensation) {
-        update_motion_compensation_input();
-    }
-
-    frame_state = {
-        .type = XR_TYPE_FRAME_STATE,
-        .next = nullptr,
-    };
-
-    if (auto res = xrWaitFrame(session, nullptr, &frame_state); res != XR_SUCCESS) {
-        dbg(std::format("xrWaitFrame: {}", XrResultToString(instance, res)));
-        return false;
-    }
-
     if (g::cfg.prediction_dampening > 0 && xr_convert_win32_performance_counter_to_time) {
         // Ported from:
         // https://github.com/mbucchia/OpenXR-Toolkit/blob/main/XR_APILAYER_MBUCCHIA_toolkit/layer.cpp#L2175-L2191
@@ -1443,28 +1393,46 @@ bool OpenXR::update_vr_poses()
             frame_state.predictedDisplayTime = xr_now + ((100 - g::cfg.prediction_dampening) * prediction_amount) / 100;
         }
     }
+}
 
-    if (frame_state.shouldRender == XR_FALSE) {
-        // Oculus runtime has a bug where shouldRender is always false... o_o
-        // So we do nothing about it.
+bool OpenXR::update_vr_poses()
+{
+    auto lock = lock_frame();
+    phase = FramePhase::Idle;
+    hand_tracking.hide();
+    hand_mesh.clear();
+    hand_lighting.reset();
+    hand_mesh_shaded = false;
+    if (g::cfg.openxr_motion_compensation) {
+        update_motion_compensation_input();
     }
 
-    if (reset_view_requested) {
-        reset_view_requested = false;
-        recenter_view();
+    frame_state = {
+        .type = XR_TYPE_FRAME_STATE,
+        .next = nullptr,
+    };
+
+    if (auto res = xrWaitFrame(session, nullptr, &frame_state); XR_SUCCEEDED(res)) {
+        // Some Oculus runtimes always report shouldRender == XR_FALSE.
+        apply_prediction_dampening();
+        if (reset_view_requested) {
+            reset_view_requested = false;
+            recenter_view();
+        }
+
+        if (auto result = xrBeginFrame(session, nullptr); XR_SUCCEEDED(result)) {
+            update_hands(update_poses());
+            gpu_timer.begin();
+            phase = FramePhase::Rendering;
+            takeover_at = Clock::now() + takeover_delay;
+        } else {
+            dbg(std::format("xrBeginFrame: {}", XrResultToString(instance, result)));
+        }
+    } else {
+        dbg(std::format("xrWaitFrame: {}", XrResultToString(instance, res)));
     }
 
-    if (auto res = xrBeginFrame(session, nullptr); XR_FAILED(res)) {
-        dbg(std::format("xrBeginFrame: {}", XrResultToString(instance, res)));
-        return false;
-    }
-
-    update_hands(update_poses());
-    gpu_timer.begin();
-    phase = FramePhase::Rendering;
-    takeover_at = Clock::now() + takeover_delay;
-
-    return true;
+    return phase == FramePhase::Rendering;
 }
 
 bool OpenXR::get_projection_matrix(XrViewState view_state)
