@@ -1,17 +1,39 @@
+## 3.0.2
+
+- Support TAA via RBRHUD
+- Keep the VR runtime alive while loading to prevent annoying load dialogs.
+  OpenXR only.
+- Update Quad-Views-Foveated to 2.0 release. This will change the layer config
+  to be loaded from
+  Plugins/openRBRVR/quad-views-foveated/settings-quadviews.cfg only. Launch the
+  new plugin once to migrate the old settings to it.
+
+## 3.0.1
+
+- Fix OpenVR compatibility
+
 ## 3.0.0
 
 - Add support for hand tracking contributed by MatteKarla
 - Add an experimental 'dummy' runtime for running the plugin without a VR
-headset. This allows to run for example horizon locking on a normal monitor.
+  headset. This allows to run for example horizon locking on a normal monitor.
 - Fix OpenXR GPU measurements sometimes getting stuck
 - Update to DXVK 3.2
-- Move reverse-z buffer implementation to RBRHUD plugin and drop the implementation from this plugin
-- Fix cube map rendering so that they're rendered only once per frame as they should. This allows running cubic environment maps with a reasonable performance cost.
-- Fix desktop view when foveated rendering is in use. The full view is now drawn on the desktop window instead of just the focus view.
-- Fix object culling. Objects should no longer pop out of the peripheral view, ever.
-- Use OpenXR overlay layer for rendering menus. This should make menus look sharper when using OpenXR. With some runtimes this may not work, a workaround is to set `menuCompositionLayer = false` under `[OpenXR]` settings.
+- Move reverse-z buffer implementation to RBRHUD plugin and drop the
+  implementation from this plugin
+- Fix cube map rendering so that they're rendered only once per frame as they
+  should. This allows running cubic environment maps with a reasonable
+  performance cost.
+- Fix desktop view when foveated rendering is in use. The full view is now
+  drawn on the desktop window instead of just the focus view.
+- Fix object culling. Objects should no longer pop out of the peripheral view,
+  ever.
+- Use OpenXR overlay layer for rendering menus. This should make menus look
+  sharper when using OpenXR. With some runtimes this may not work, a workaround
+  is to set `menuCompositionLayer = false` under `[OpenXR]` settings.
 - Fix car shadow rendering
-- Low-pass horizon locking can now be reverted to full lock, like it was before version `2.2.0`, by setting the locking values to `Full`
+- Low-pass horizon locking can now be reverted to full lock, like it was before
+  version `2.2.0`, by setting the locking values to `Full`
 - Reimplement debug overlay with ImGui library to make it look better
 - Add frame time graph to full debug view. Also FPS + time graph is available.
 
