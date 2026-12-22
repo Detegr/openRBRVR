@@ -118,6 +118,11 @@ pub fn build(b: *std.Build) void {
     mod.addConfigHeader(versionHeader);
     mod.addWin32ResourceFile(.{ .file = resourceFile.getOutputFile() });
 
+    // Keep an unmodified copy to distinguish the shipped file from user edits.
+    const defaults = @embedFile("thirdparty/quad-views-foveated/settings-quadviews.cfg");
+    const quad_views_header = b.addWriteFile("QuadViewsDefaults.hpp", "constexpr char quad_views_defaults[] = R\"cfg(" ++ defaults ++ ")cfg\";\n");
+    mod.addIncludePath(quad_views_header.getDirectory());
+
     mod.linkSystemLibrary("advapi32", .{});
     mod.linkSystemLibrary("d3d11", .{});
     mod.linkSystemLibrary("dxgi", .{});

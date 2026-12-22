@@ -1,3 +1,4 @@
+#include <cstdlib>
 #include <d3d9.h>
 #include <format>
 #include <gtx/matrix_decompose.hpp>
@@ -18,6 +19,8 @@
 #include "Menu.hpp"
 #include "OpenVR.hpp"
 #include "OpenXR.hpp"
+#include "QuadViewsConfig.hpp"
+#include "QuadViewsDefaults.hpp"
 #include "Quaternion.hpp"
 #include "RBR.hpp"
 #include "Util.hpp"
@@ -95,6 +98,13 @@ openRBRVR::openRBRVR(IRBRGame* g)
     }
     g::cfg = g::saved_cfg = Config::from_path("Plugins");
     g::draw_overlay_border = (g::cfg.debug && g::cfg.debug_mode == 0);
+
+    try {
+        const auto local_app_data = _wgetenv(L"LOCALAPPDATA");
+        quad_views::migrate_settings("Plugins/openRBRVR/quad-views-foveated", local_app_data ? local_app_data : L"", quad_views_defaults);
+    } catch (const std::exception& e) {
+        dbg(std::format("Could not migrate Quad Views settings: {}", e.what()));
+    }
 }
 
 openRBRVR::~openRBRVR()
