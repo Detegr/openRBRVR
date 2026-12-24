@@ -1,3 +1,5 @@
+3dof = false
+alwaysRenderParticlesInReplay = false
 debug = false
 debugMode = 0
 desktopEye = 0
@@ -9,6 +11,10 @@ drawLoadingScreen = true
 horizonLockFlip = false
 horizonLockMultiplier = 1.0
 lockToHorizon = 0
+# Smoothing time in seconds, -1.0 for full lock.
+lowpassPitchFilter = 0.1
+lowpassRollFilter = 0.1
+lowpassYawFilter = 0.1
 menuScene = true
 menuSize = 1.0
 multiViewRendering = false
@@ -16,12 +22,12 @@ overlaySize = 1.0
 overlayTranslateX = 0.0
 overlayTranslateY = 0.0
 overlayTranslateZ = 0.0
-recenterAtSessionStart = true
+recenterAtSessionStart = false
 recenterAtStageStart = false
 renderParticles = true
 renderPauseMenu3d = true
 renderPreStage3d = false
-renderReplays3d = true
+renderReplays3d = false
 runtime = 'steamvr'
 
 [OpenXR]
@@ -33,15 +39,22 @@ peripheralAntiAliasing = 0
 predictionDampening = 0
 quadViewRendering = false
 worldScale = 1000
+xrApiLayerObsmirror = true
+xrApiPathModification = true
 
-# The following is a sample configuration for per-stage settings
-# [gfx.default]
-# antiAliasing = 2
-# superSampling = 2.0
+[experimental]
+adjustDisplayTimeMs = 0
+disableMultiView = false
 
-# [gfx.demanding]
-# superSampling = 2.0
+[gfx.default]
+superSampling = 1.0
+# Leave antiAliasing unset to use the setting from dxvk.conf.
 # antiAliasing = 0
-# stages = [394, 167]
-# multiViewRendering = true
-# foveatedRendering = false
+
+# Uncomment this section and list stage IDs to override the defaults.
+# [gfx.demanding]
+# stages = []
+# superSampling = 1.0
+# antiAliasing = 0
+# multiViewRendering = false
+# quadViewRendering = false
