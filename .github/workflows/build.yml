@@ -29,8 +29,10 @@ jobs:
     - name: Download Zig 0.16.0
       if: steps.cache-zig.outputs.cache-hit != 'true'
       run: |
-        url='https://ziglang.org/download/0.16.0/zig-x86_64-linux-0.16.0.tar.xz'
-        curl -fsSL "$url" -o zig.tar.xz
+        tarball='zig-x86_64-linux-0.16.0.tar.xz'
+        mirror=$(curl -fsSL https://ziglang.org/download/community-mirrors.txt | head -n1 || true)
+        curl -fsSL --connect-timeout 10 "${mirror}/${tarball}" -o zig.tar.xz \
+          || curl -fsSL "https://ziglang.org/download/0.16.0/${tarball}" -o zig.tar.xz
         tar -xf zig.tar.xz
 
     - name: Restore Zig cache
