@@ -4,6 +4,7 @@
 
 #include <cstdint>
 #include <d3d9.h>
+#include <string>
 
 namespace rbr {
     enum GameMode : uint32_t {
@@ -27,6 +28,26 @@ namespace rbr {
     std::array<uintptr_t, 4> get_render_particles_function_addrs();
     GameMode get_game_mode();
     uint32_t get_current_stage_id();
+
+    // Position of the car on the stage, read from the game's car info struct (offsets from the RBR plugin SDK)
+    struct CarProgress {
+        float speed_kmh = 0.0f;
+        float dist_from_start_m = 0.0f; // position along the stage, starts at the start line offset
+        float dist_to_finish_m = 0.0f;  // to the end of the stage data (stop control), not the finish line
+        float race_time_s = 0.0f;       // stage clock including penalties (e.g. call for help)
+    };
+    bool get_car_progress(CarProgress& out);
+
+    // Conditions of the prepared stage from the RallySimFans plugin (RSF plugin interface 5 or newer).
+    // -1 or empty when RSF is not loaded or no stage is prepared.
+    struct Conditions {
+        int time_of_day = -1;      // 0 morning, 1 noon, 2 evening, 3 night
+        int sky_type = -1;         // 0 crisp, 1 hazy, 2 no rain, 3 light rain, 4 heavy rain, 5 no snow,
+                                   // 6 light snow, 7 heavy snow, 8 light fog, 9 heavy fog
+        int sky_cloud_type = -1;   // 0 clear, 1 part cloud, 2 light cloud, 3 heavy cloud
+        std::string track_setting; // RSF track setting name, e.g. "130O_E_heavyrain_heavycloud_night"
+    };
+    bool get_conditions(Conditions& out);
 
     bool is_rendering_3d();
     bool is_using_cockpit_camera();

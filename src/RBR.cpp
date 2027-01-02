@@ -7,6 +7,7 @@
 #include "VR.hpp"
 
 #include "OpenXR.hpp"
+#include "PerfLog.hpp"
 #include <ranges>
 
 // Compilation unit global variables
@@ -135,6 +136,58 @@ namespace rbr {
         return g::current_stage_id;
     }
 
+    bool get_car_progress(CarProgress& out)
+    {
+        const auto car_info = *reinterpret_cast<uintptr_t*>(CAR_INFO_ADDR);
+        if (!car_info) {
+            return false;
+        }
+        const auto f = [car_info](uintptr_t offset) { return *reinterpret_cast<const float*>(car_info + offset); };
+        out.speed_kmh = f(0x0C);
+        out.dist_from_start_m = f(0x20);
+        out.dist_to_finish_m = f(0x28);
+        out.race_time_s = f(0x140);
+        return true;
+    }
+
+    bool get_conditions(Conditions& out)
+    {
+        // The RSF plugin interface: rallysimfans.hu.dll exports GetInterfaceA(DWORD, DWORD), which returns
+        // an object whose first virtual functions are the destructor, GetVersion, GetOptionStr and
+        // GetOptionInt. The option ids below are stable (RSF only appends new ones).
+        struct Proxy {
+            void** vtable;
+        };
+        using GetInterfaceFn = Proxy*(__cdecl*)(DWORD, DWORD);
+        using GetVersionFn = DWORD(__thiscall*)(Proxy*);
+        using GetStrFn = const char*(__thiscall*)(Proxy*, int);
+        using GetIntFn = int(__thiscall*)(Proxy*, int);
+        constexpr int opt_count = 0, opt_time_of_day = 21, opt_track_setting = 22, opt_sky_type = 23, opt_sky_cloud_type = 24;
+
+        static Proxy* proxy = nullptr;
+        if (!proxy) {
+            const auto mod = GetModuleHandleA("rallysimfans.hu.dll");
+            const auto get_interface = mod ? reinterpret_cast<GetInterfaceFn>(GetProcAddress(mod, "GetInterfaceA")) : nullptr;
+            proxy = get_interface ? get_interface(0, 0) : nullptr;
+            if (!proxy || !proxy->vtable) {
+                proxy = nullptr;
+                return false;
+            }
+        }
+        const auto get_version = reinterpret_cast<GetVersionFn>(proxy->vtable[1]);
+        const auto get_str = reinterpret_cast<GetStrFn>(proxy->vtable[2]);
+        const auto get_int = reinterpret_cast<GetIntFn>(proxy->vtable[3]);
+        if (get_version(proxy) < 5 || get_int(proxy, opt_count) <= opt_sky_cloud_type) {
+            return false;
+        }
+        out.time_of_day = get_int(proxy, opt_time_of_day);
+        out.sky_type = get_int(proxy, opt_sky_type);
+        out.sky_cloud_type = get_int(proxy, opt_sky_cloud_type);
+        const auto setting = get_str(proxy, opt_track_setting);
+        out.track_setting = setting ? setting : "";
+        return out.time_of_day >= 0 || out.sky_type >= 0 || !out.track_setting.empty();
+    }
+
     bool is_rendering_3d()
     {
         return g::is_rendering_3d;
@@ -193,7 +246,13 @@ namespace rbr {
         }
 
         g::is_rendering_cube_map = true;
+        if (g::vr_render_target) {
+            perflog::gpu_mark(perflog::GpuMark::CubeMapBegin);
+        }
         g::hooks::render_cube_map.call(world);
+        if (g::vr_render_target) {
+            perflog::gpu_mark(perflog::GpuMark::CubeMapEnd);
+        }
         g::is_rendering_cube_map = false;
     }
 
@@ -568,6 +627,10 @@ namespace rbr {
             g::current_stage_id = *g::stage_id_ptr;
             g::seat_position_loaded = false;
             update_render_context();
+        }
+
+        if (g::car_id_ptr) {
+            perflog::update(g::game_mode, g::current_stage_id, *g::car_id_ptr);
         }
 
         if (g::game_mode == GameMode::Driving) [[likely]] {
