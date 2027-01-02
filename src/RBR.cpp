@@ -150,6 +150,44 @@ namespace rbr {
         return true;
     }
 
+    bool get_conditions(Conditions& out)
+    {
+        // The RSF plugin interface: rallysimfans.hu.dll exports GetInterfaceA(DWORD, DWORD), which returns
+        // an object whose first virtual functions are the destructor, GetVersion, GetOptionStr and
+        // GetOptionInt. The option ids below are stable (RSF only appends new ones).
+        struct Proxy {
+            void** vtable;
+        };
+        using GetInterfaceFn = Proxy*(__cdecl*)(DWORD, DWORD);
+        using GetVersionFn = DWORD(__thiscall*)(Proxy*);
+        using GetStrFn = const char*(__thiscall*)(Proxy*, int);
+        using GetIntFn = int(__thiscall*)(Proxy*, int);
+        constexpr int opt_count = 0, opt_time_of_day = 21, opt_track_setting = 22, opt_sky_type = 23, opt_sky_cloud_type = 24;
+
+        static Proxy* proxy = nullptr;
+        if (!proxy) {
+            const auto mod = GetModuleHandleA("rallysimfans.hu.dll");
+            const auto get_interface = mod ? reinterpret_cast<GetInterfaceFn>(GetProcAddress(mod, "GetInterfaceA")) : nullptr;
+            proxy = get_interface ? get_interface(0, 0) : nullptr;
+            if (!proxy || !proxy->vtable) {
+                proxy = nullptr;
+                return false;
+            }
+        }
+        const auto get_version = reinterpret_cast<GetVersionFn>(proxy->vtable[1]);
+        const auto get_str = reinterpret_cast<GetStrFn>(proxy->vtable[2]);
+        const auto get_int = reinterpret_cast<GetIntFn>(proxy->vtable[3]);
+        if (get_version(proxy) < 5 || get_int(proxy, opt_count) <= opt_sky_cloud_type) {
+            return false;
+        }
+        out.time_of_day = get_int(proxy, opt_time_of_day);
+        out.sky_type = get_int(proxy, opt_sky_type);
+        out.sky_cloud_type = get_int(proxy, opt_sky_cloud_type);
+        const auto setting = get_str(proxy, opt_track_setting);
+        out.track_setting = setting ? setting : "";
+        return out.time_of_day >= 0 || out.sky_type >= 0 || !out.track_setting.empty();
+    }
+
     bool is_rendering_3d()
     {
         return g::is_rendering_3d;

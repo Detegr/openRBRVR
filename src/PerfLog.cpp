@@ -226,6 +226,8 @@ namespace perflog {
         Worst worst_frame, worst_interval;
         rbr::CarProgress progress {};
         bool has_progress = false;
+        rbr::Conditions conditions {};
+        bool has_conditions = false;
         float start_pos_m = -1.0f;
         bool finished = false;
         float finished_at_s = 0.0f;
@@ -642,6 +644,7 @@ namespace perflog {
         run.stage_id = stage_id;
         run.car_id = car_id;
         run.detail = g::cfg.perf_log_detail;
+        run.has_conditions = rbr::get_conditions(run.conditions);
         if (run.detail) {
             run.rows.reserve(max_detail_rows); // no reallocations while driving
         }
@@ -888,7 +891,7 @@ namespace perflog {
             "timestamp", "end_timestamp", "end_local_date", "end_local_time", "version", "commit", "dxvk", "xr_runtime", "gpu",
             "stage_name", "end_reason", "render_context", "res_left", "res_right", "res_focus_left", "res_focus_right",
             "qvf_user_settings", "runtime", "budget_source", "worst_frames", "worst_intervals", "detail_file",
-            "gpu_clock_limit_reasons", "gpu_file", "rbrhud_settings"
+            "gpu_clock_limit_reasons", "gpu_file", "rbrhud_settings", "track_setting"
         };
         return std::ranges::find(text, key) != text.end() || key.starts_with("snapshot_")
             || (key.starts_with("rbrhud_postfx_") || key.starts_with("rbrhud_rendering_"));
@@ -1137,6 +1140,15 @@ namespace perflog {
         f.emplace_back("finished_at_s", run.finished ? std::format("{:.1f}", run.finished_at_s) : "");
         f.emplace_back("finish_time_s", run.finished ? std::format("{:.2f}", run.finish_time_s) : "");
         f.emplace_back("finish_dist_m", run.finished && run.has_progress ? std::format("{:.1f}", run.finish_pos_m) : "");
+        // Stage conditions from the RSF plugin, read when the run started (again now if that failed)
+        if (!run.has_conditions) {
+            run.has_conditions = rbr::get_conditions(run.conditions);
+        }
+        const auto cnum = [&](int v) { return run.has_conditions && v >= 0 ? std::to_string(v) : std::string(); };
+        f.emplace_back("time_of_day", cnum(run.conditions.time_of_day));
+        f.emplace_back("sky_type", cnum(run.conditions.sky_type));
+        f.emplace_back("sky_cloud_type", cnum(run.conditions.sky_cloud_type));
+        f.emplace_back("track_setting", run.has_conditions ? clean(run.conditions.track_setting) : "");
         f.emplace_back("frames", std::to_string(run.frames));
         f.emplace_back("render_context", run.context);
         f.emplace_back("res_left", std::format("{}x{}", run.res[LeftEye][0], run.res[LeftEye][1]));

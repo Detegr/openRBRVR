@@ -40,6 +40,12 @@ SDK): `dist_from_start_m` is the position along the stage (it starts at the star
 hundred metres), `dist_to_finish_m` the distance to the end of the stage data (beyond the finish line),
 and `race_time_s` the stage clock including penalties such as call for help.
 
+Stage conditions, read from the RallySimFans plugin interface (version 5 or newer) when the run starts;
+empty without RSF: `time_of_day` (0 morning, 1 noon, 2 evening, 3 night), `sky_type` (0 crisp, 1 hazy,
+2 no rain, 3 light rain, 4 heavy rain, 5 no snow, 6 light snow, 7 heavy snow, 8 light fog, 9 heavy fog),
+`sky_cloud_type` (0 clear to 3 heavy cloud) and `track_setting` (the RSF track setting name, for example
+`130O_E_heavyrain_heavycloud_night`). Surface wetness and headlights are not logged.
+
 Timings are the same values the debug overlay uses:
 
 * `cpu`: time from the start of the frame (render hook) to just before `Present`
